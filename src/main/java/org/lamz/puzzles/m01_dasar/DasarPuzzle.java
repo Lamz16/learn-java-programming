@@ -1,5 +1,7 @@
 package org.lamz.puzzles.m01_dasar;
 
+import java.util.Objects;
+
 /**
  * Modul 01 — Java Dasar Puzzle.
  *
@@ -21,14 +23,20 @@ public final class DasarPuzzle {
      * </ul>
      */
     public static String classifyHttpStatus(int statusCode) {
-        throw new UnsupportedOperationException("TODO: implement classifyHttpStatus");
+        String label = switch (statusCode / 100){
+            case 2 -> "SUCCESS";
+            case 4 -> "CLIENT_ERROR";
+            case 5 -> "SERVER_ERROR";
+            default -> "OTHER";
+        };
+        return label;
     }
 
     /**
      * Bandingkan dua wrapper Integer secara aman (null-safe, bebas jebakan caching -128..127!).
      */
     public static boolean areSameIntegerValue(Integer a, Integer b) {
-        throw new UnsupportedOperationException("TODO: implement areSameIntegerValue");
+      return Objects.equals(a, b);
     }
 
     /**
@@ -37,7 +45,11 @@ public final class DasarPuzzle {
      * Tip: gunakan {@code Math.addExact(int, int)}.
      */
     public static int safeSum(int... numbers) {
-        throw new UnsupportedOperationException("TODO: implement safeSum");
+        int sum = 0;
+        for (int number : numbers) {
+            sum = Math.addExact(sum, number);
+        }
+        return sum;
     }
 
     /**
@@ -45,7 +57,19 @@ public final class DasarPuzzle {
      * Jika {@code text} null atau blank, kembalikan {@code false}.
      */
     public static boolean isPalindrome(String text) {
-        throw new UnsupportedOperationException("TODO: implement isPalindrome");
+        if(text == null || text.isBlank()){
+            return false;
+        }
+
+        String cleanText = text.replace(" ", "").toLowerCase();
+        String reversed = new StringBuilder(cleanText).reverse().toString();
+
+        if(reversed.equals(cleanText)){
+            return true;
+        }else {
+            return false;
+        }
+
     }
 
     /**
@@ -53,6 +77,14 @@ public final class DasarPuzzle {
      * Jika n < 0, lempar {@link IllegalArgumentException}.
      */
     public static long factorial(int n) {
-        throw new UnsupportedOperationException("TODO: implement factorial");
+        if (n < 0) {
+            throw new IllegalArgumentException();
+        }
+
+        if (n <=1 ){
+            return 1L;
+        }
+
+        return n * factorial(n-1);
     }
 }
