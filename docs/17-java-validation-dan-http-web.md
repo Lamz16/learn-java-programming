@@ -1,104 +1,139 @@
-# 17 — Java Validation, HTTP Client & Konsep Web Servlet
+# 17 — Java Validation, HTTP Client & Konsep Web Servlet (Workshop Lengkap)
 
-## 🧭 Peta Modul & Prasyarat
-- **Tingkat:** 🥇 Mid → Senior Backend
-- **Prasyarat:** Modul 10 (`record`) & Modul 16 (Reflection & Annotation)
-- **Estimasi Waktu:** 3–4 jam
-- **Puzzle Coding:** [MiniValidationPuzzle.java](../src/main/java/org/lamz/puzzles/m17_validation_http/MiniValidationPuzzle.java) · **Test:** [MiniValidationPuzzleTest.java](../src/test/java/org/lamz/puzzles/m17_validation_http/MiniValidationPuzzleTest.java)
-- **Target Terukur:** Paham cara kerja `@Valid` (membangun validator refleksi sendiri!), menulis panggilan HTTP antar service yang tahan gangguan (reuse client, timeout, retry hanya untuk operasi idempotent!), serta memahami alur Servlet Filter → `DispatcherServlet` → Interceptor → Controller.
+> **Catatan Cara Baca:** Setelah mengerti Reflection di Modul 16, di sini kamu langsung melihat **penggunaan nyatanya**: membangun **validator anotasi `@Valid` versi sendiri**, memakai **`HttpClient` Java 21** untuk menembak API lain dengan timeout yang benar, serta memahami jalur lengkap 1 HTTP request dari Tomcat → Filter → `DispatcherServlet` → Controller!
+>
+> **Puzzle Coding:** [MiniValidationPuzzle.java](../src/main/java/org/lamz/puzzles/m17_validation_http/MiniValidationPuzzle.java) · **Test:** [MiniValidationPuzzleTest.java](../src/test/java/org/lamz/puzzles/m17_validation_http/MiniValidationPuzzleTest.java)
 
 ---
 
-## 🟢 Level 1 — Pemula (Validasi API & Kontrak Status HTTP)
+## 1. Cara Kerja `@Valid` di Balik Layar (Membangun `validate(Object target)`)
+
+Saat Spring Boot menerima `@Valid @RequestBody RegisterDto dto`, Hibernate Validator menjalankan mekanisme persis seperti ini:
 
 ```java
-public record RegisterRequest(
-    @NotBlank(message = "nama wajib diisi") @Size(max = 100) String name,
-    @NotBlank @Email @Size(max = 254) String email,
-    @Min(18) int age
-) {}
+public static List<ValidationError> validate(Object target) {
+    List<ValidationError> errors = new ArrayList<>();
+    for (Field field : target.getClass().getDeclaredFields()) {
+        field.setAccessible(true);
+        Object value;
+        try {
+            value = field.get(target); // ambil nilai field pada objek `target` (bekerja pada record juga!)
+        } catch (IllegalAccessException e) {
+            throw new IllegalStateException("Gagal membaca field: " + field.getName(), e);
+        }
 
-@PostMapping("/api/v1/auth/register")
-public ResponseEntity<UserResponse> register(@Valid @RequestBody RegisterRequest req) { ... }
+        // Penting: pakai `if` terpisah (BUKAN `else if`) agar SEMUA pelanggaran terkumpul sekaligus!
+        if (field.isAnnotationPresent(Required.class)) {
+            Required ann = field.getAnnotation(Required.class);
+            if (value == null || (value instanceof String s && s.isBlank())) {
+                errors.add(new ValidationError(field.getName(), ann.message()));
+            }
+        }
+        if (field.isAnnotationPresent(MinVal.class) && value instanceof Number n) {
+            MinVal ann = field.getAnnotation(MinVal.class);
+            if (n.longValue() < ann.value()) {
+                errors.add(new ValidationError(field.getName(), ann.message()));
+            }
+        }
+        if (field.isAnnotationPresent(MaxLength.class) && value instanceof String s) {
+            MaxLength ann = field.getAnnotation(MaxLength.class);
+            if (s.length() > ann.value()) {
+                errors.add(new ValidationError(field.getName(), ann.message()));
+            }
+        }
+    }
+    return errors;
+}
 ```
-**Jangan lupa `@Valid` pada nested list/object!** (Mis. `@Valid List<OrderItemDto> items` — tanpa `@Valid`, anotasi di dalam `OrderItemDto` **tidak dijalankan!**).
-
-### Peta Status HTTP Produksi
-| Kode | Arti | Kapan Dipakai |
-| :---: | :--- | :--- |
-| `200` / `201` / `204` | OK / Created / No Content | GET/PUT / POST buat resource (sertakan `Location` header!) / DELETE |
-| `400` | Bad Request | Validasi format input gagal (`@Valid`), JSON rusak |
-| **`401`** | Unauthorized | Belum login / JWT hilang, invalid, atau expired |
-| **`403`** | Forbidden | Sudah login, **tapi role/ownership tidak diizinkan** |
-| `404` | Not Found | Resource tidak ada (atau disembunyikan demi anti-enumeration) |
-| `409` | Conflict | Duplicate email/SKU, optimistic lock bentrok, `Idempotency-Key` dipakai beda payload |
-| `422` | Unprocessable Entity | Format JSON benar, tapi **aturan bisnis gagal** (mis. saldo kurang) |
-| `429` | Too Many Requests | Terkena rate limit (sertakan header `Retry-After`) |
-| `500` / `502` / `503` / `504` | Server / Gateway Errors | Bug internal / upstream error / overload / upstream timeout |
+> **Di Spring Boot asli:** cukup tambahkan `spring-boot-starter-validation` dan pasang `@NotBlank`, `@Email`, `@Size`, `@Min`, `@Valid` (jangan lupa `@Valid` di nested DTO/list!).
 
 ---
 
-## 🟡 Level 2 — Menengah (`java.net.http.HttpClient` & Alur Servlet)
+## 2. Cara Memakai `java.net.http.HttpClient` (Java 11–21) dengan Benar
 
 ```java
-// 1 instance HttpClient sebagai @Bean singleton (connection pooling internal!)
-private final HttpClient client = HttpClient.newBuilder()
-    .connectTimeout(Duration.ofSeconds(3))
+// 1. Buat SATU instance (reuse sebagai @Bean singleton — thread-safe & punya connection pool!)
+HttpClient client = HttpClient.newBuilder()
+    .connectTimeout(Duration.ofSeconds(3)) // batas waktu koneksi TCP/TLS
     .build();
 
-HttpRequest req = HttpRequest.newBuilder()
-    .uri(URI.create(baseUrl + "/v1/rates"))
+// 2. Bangun request (GET) — WAJIB pasang timeout per request!
+HttpRequest getReq = HttpRequest.newBuilder()
+    .uri(URI.create("https://api.example.com/v1/rates"))
     .timeout(Duration.ofSeconds(5))
     .header("Accept", "application/json")
-    .header("X-Trace-Id", MDC.get("traceId")) // teruskan traceId ke service sebelah!
     .GET()
     .build();
-```
-*(Di Spring Boot 3.2+, gunakan **`RestClient`** yang mendukung configurator connect/read timeout bersih dan Fluent API!)*
 
-```mermaid
-flowchart LR
-    REQ["HTTP Request"] --> F1["Filter (MDC / Logging / CORS)"]
-    F1 --> F2["Spring Security Filter Chain"]
-    F2 --> DS["DispatcherServlet"]
-    DS --> IC["HandlerInterceptor"]
-    IC --> CTRL["@RestController (@Valid DTO)"]
+// 3. Atau POST dengan JSON body:
+HttpRequest postReq = HttpRequest.newBuilder()
+    .uri(URI.create("https://api.example.com/v1/orders"))
+    .timeout(Duration.ofSeconds(5))
+    .header("Content-Type", "application/json")
+    .POST(HttpRequest.BodyPublishers.ofString("{\"sku\":\"BOOK-1\"}", StandardCharsets.UTF_8))
+    .build();
+
+// 4. Kirim sync (atau sendAsync untuk CompletableFuture!)
+HttpResponse<String> response = client.send(getReq, HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
+int status = response.statusCode();
+String body = response.body();
 ```
-- **Filter:** level Servlet (bahkan berjalan untuk request yang tidak cocok route/404).
-- **Interceptor:** level Spring MVC (bisa membaca method & anotasi `@RestController`).
+*(Di Spring Boot 3.2+, kamu juga akan memakai **`RestClient`** yang membungkus API HTTP secara lebih ergonomis.)*
 
 ---
 
-## 🔴 Level 3 — Lanjutan & Expert (War Stories API & Keamanan)
+## 3. Perjalanan 1 HTTP Request di Servlet / Spring MVC
 
-### 💀 War Story #1 — *Cascading Failure* Menjatuhkan 4 Microservice Sekaligus!
-- **Gejala:** Service Notifikasi lambat (CPU tinggi), tapi 10 menit kemudian Service Order, Checkout, dan Login ikut `503 Service Unavailable`!
-- **Root Cause:** `RestTemplate` / `HttpClient` di Service Order **tidak mengatur read timeout**. Semua 200 worker thread Tomcat menggantung menunggu balasan Service Notifikasi → seluruh aplikasi berhenti melayani user!
-- **Fix:** **No unbounded timeouts!** Connect timeout 2–3s, read timeout 3–5s, plus **Circuit Breaker** (Resilience4j) dan *fallback* non-kritis!
+```text
+HTTP Request
+   │
+   ▼
+[Servlet Filter]           --> Berjalan SEBELUM Spring MVC (MDC traceId, CORS, Security!)
+   │
+   ▼
+[DispatcherServlet]        --> "Resepsionis pusat" yang mencari Controller tujuan sesuai URL & HTTP method
+   │
+   ▼
+[HandlerInterceptor]       --> Hook sebelum/sesudah Controller (bisa lihat anotasi method!)
+   │
+   ▼
+[@RestController]          --> Deserialisasi JSON (Jackson) -> Validasi (@Valid) -> panggil Service!
+```
 
-### 💀 War Story #2 — Retry Membabi Buta Bikin Tagihan Dobel!
-- **Aturan Besi Retry:**
-  - `GET`, `PUT`, `DELETE` → umumnya aman di-retry (*idempotent*).
-  - `POST` (mis. charge kartu / transfer saldo!) → **HARAM di-retry** kecuali endpoint downstream mendukung **`Idempotency-Key`**!
-  - Wajib pakai **Exponential Backoff + Jitter** (jangan retry 0 ms serentak saat server downstream baru pulih → *thundering herd*!).
-
-### Keamanan Webhook Callback (Midtrans/Xendit/Payment Gateway)
-Endpoint webhook bersifat publik → **WAJIB** memverifikasi **HMAC/signature header** memakai **`MessageDigest.isEqual`** (*constant-time comparison*, anti timing attack!), simpan event ID unik (idempotent!), dan segera balas `200 OK`!
+### Kamus Status HTTP Produksi
+| Status | Arti Praktis |
+| :---: | :--- |
+| `200` / `201` / `204` | OK / Created (`POST` buat baru) / No Content (`DELETE`) |
+| `400` | Bad Request (validasi format `@Valid` gagal / JSON rusak) |
+| **`401`** | Unauthorized (belum login / JWT invalid atau expired) |
+| **`403`** | Forbidden (sudah login, tapi role/kepemilikan ditolak!) |
+| `404` | Not Found |
+| `409` | Conflict (duplikat unik, optimistic lock, `Idempotency-Key` beda payload) |
+| `422` | Unprocessable Entity (format valid, aturan bisnis gagal — mis. saldo kurang) |
+| `429` | Too Many Requests (rate limit) |
+| `500` / `502` / `503` / `504` | Error internal / gateway / overload / upstream timeout |
 
 ---
 
-## 🧩 Tantangan Puzzle Bertingkat
+## 4. Puzzle Coding: [MiniValidationPuzzle.java](../src/main/java/org/lamz/puzzles/m17_validation_http/MiniValidationPuzzle.java)
 Jalankan test: `.\gradlew.bat test --tests "org.lamz.puzzles.m17_validation_http.MiniValidationPuzzleTest"`
 
 | Tingkat | Method | Hint |
 | :---: | :--- | :--- |
-| 🟡 | `validate(Object target)` | <details><summary>💡 Hint</summary>Loop semua <code>Field</code> via Reflection → <code>setAccessible(true)</code> → cek <code>@Required</code>, <code>@MinVal</code>, <code>@MaxLength</code> dengan <code>if</code> terpisah (jangan <code>else if</code>!) agar seluruh violation terkumpul.</details> |
+| 🟡 | `validate(Object target)` | <details><summary>💡 Hint</summary>Ikuti walkthrough lengkap di Bagian 1!</details> |
+
+---
+
+## 5. Catatan Senior: War Stories & Keamanan HTTP
+1. ***Cascading failure* tanpa timeout:** 1 service lambat menyandera seluruh 200 thread Tomcat service pemanggil! Wajib connect + read timeout + Circuit Breaker.
+2. **Jangan retry `POST` pembayaran** kecuali mendukung `Idempotency-Key`! Retry wajib *exponential backoff + jitter*.
+3. **Verifikasi signature webhook** (Midtrans/Xendit) memakai `MessageDigest.isEqual(...)` (*constant-time comparison*) agar kebal *timing attack*.
 
 ---
 
 ## 📏 Rubrik Penilaian Mandiri
-- **🥉 Bronze:** Hafal HTTP status code (`200/201/400/401/403/404/409/422/429/5xx`) & `@Valid`.
-- **🥈 Silver:** Semua test di `MiniValidationPuzzleTest` **hijau** + paham nested `@Valid`.
-- **🥇 Gold:** Paham *cascading failure*, retry idempotency + exponential backoff + jitter, verifikasi signature webhook, dan penerusan `X-Trace-Id`.
+- **🥉 Bronze:** Hafal HTTP status code utama dan bisa memakai `@Valid` pada DTO.
+- **🥈 Silver:** Semua test `MiniValidationPuzzleTest` **hijau** + bisa mengirim HTTP GET/POST dengan timeout.
+- **🥇 Gold:** Paham Filter vs Interceptor, *cascading failure*, aturan retry idempotent, dan verifikasi signature webhook.
 
 Lanjut ke **[18-java-design-pattern-dan-solid.md](18-java-design-pattern-dan-solid.md)** →
