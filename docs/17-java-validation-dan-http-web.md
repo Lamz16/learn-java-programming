@@ -1,112 +1,95 @@
 # 17 — Java Validation, HTTP Client & Konsep Web Servlet
 
-> **Puzzle Coding**: [MiniValidationPuzzle.java](../src/main/java/org/lamz/puzzles/m17_validation_http/MiniValidationPuzzle.java) · **Test**: [MiniValidationPuzzleTest.java](../src/test/java/org/lamz/puzzles/m17_validation_http/MiniValidationPuzzleTest.java)
-
-## 1. Tujuan & Relevansi Spring Boot
-Di dunia REST API Spring Boot, hampir setiap endpoint punya siklus:
-1. HTTP Request masuk ke **Servlet Container (Tomcat)** → melewati **Filter Chain** (CORS, Auth, Trace ID).
-2. **`DispatcherServlet`** merutekan ke `@RestController`.
-3. JSON diubah menjadi DTO (`record`) → divalidasi dengan **Jakarta Bean Validation** (`@Valid`, `@NotBlank`, `@Min`, `@Email`).
-4. Service kadang memanggil API microservice lain memakai **HTTP Client** (dengan timeout!).
+## 🧭 Peta Modul & Prasyarat
+- **Tingkat:** 🥇 Mid → Senior Backend
+- **Prasyarat:** Modul 10 (`record`) & Modul 16 (Reflection & Annotation)
+- **Estimasi Waktu:** 3 jam
+- **Puzzle Coding:** [MiniValidationPuzzle.java](../src/main/java/org/lamz/puzzles/m17_validation_http/MiniValidationPuzzle.java) · **Test:** [MiniValidationPuzzleTest.java](../src/test/java/org/lamz/puzzles/m17_validation_http/MiniValidationPuzzleTest.java)
+- **Target Terukur:** Paham cara kerja `@Valid` di balik layar (membangun validator sendiri!), cara memakai `HttpClient` Java modern dengan timeout, dan alur Servlet Filter → `DispatcherServlet` → Controller.
 
 ---
 
-## 2. Java Validation (Jakarta Bean Validation Concepts)
+## 🟢 Level 1 — Pemula (Validasi API & HTTP Status Code)
 
-Di Spring Boot, cukup tambahkan `spring-boot-starter-validation`:
+Di REST API Spring Boot, input user **tidak pernah boleh dipercaya mentah-mentah**:
 ```java
 public record RegisterRequest(
     @NotBlank(message = "nama wajib diisi") String name,
-    @NotBlank @Email String email,
-    @Size(min = 8, max = 72) String password
+    @Email String email,
+    @Min(18) int age
 ) {}
 
 @PostMapping("/register")
-public ResponseEntity<UserResponse> register(@Valid @RequestBody RegisterRequest req) { ... }
+public ResponseEntity<UserDto> register(@Valid @RequestBody RegisterRequest req) { ... }
 ```
-Di balik layar, Hibernate Validator menggunakan **Reflection** (Modul 16!) untuk membaca anotasi pada field/getter, lalu mengumpulkan semua pelanggaran (*violations*) menjadi objek `Map<field, message>` — yang biasanya diformat menjadi response `400 Bad Request` di `@RestControllerAdvice`!
+Di balik layar, `@Valid` (Hibernate Validator) memakai **Reflection** (Modul 16!) untuk memeriksa setiap field dan **mengumpulkan semua error sekaligus** (tidak berhenti di error pertama!) menjadi response HTTP `400 Bad Request`.
 
-**Catatan Penting**:
-- Validasi di Controller (`@Valid`) = validasi *format input API*.
-- Validasi di Domain/Service = validasi *aturan bisnis* (misal "saldo cukup", "email belum terdaftar", "status order masih PENDING").
+### HTTP Status Code Wajib Hafal
+- **2xx (Sukses):** `200 OK`, `201 Created`, `204 No Content`
+- **4xx (Salah di Client):** `400 Bad Request` (validasi gagal), **`401 Unauthorized`** (belum login/token salah), **`403 Forbidden`** (sudah login tapi tidak punya izin!), `404 Not Found`, `409 Conflict` (duplicate data), `429 Too Many Requests`
+- **5xx (Salah di Server):** `500 Internal Server Error`, `502/503/504` (masalah upstream/gateway)
 
 ---
 
-## 3. Java Modern HTTP Client (`java.net.http.HttpClient`, Java 11+)
+## 🟡 Level 2 — Menengah (`java.net.http.HttpClient` & Alur Servlet)
 
-Pengganti `HttpURLConnection` yang kuno. Mendukung HTTP/2, sync & async (`CompletableFuture`), dan sudah jadi basis di banyak client modern (termasuk `RestClient` Spring):
 ```java
+// Reuse 1 instance HttpClient (thread-safe!) — JANGAN bikin baru tiap request!
 private final HttpClient client = HttpClient.newBuilder()
-    .connectTimeout(Duration.ofSeconds(3)) // WAJIB set connect timeout!
+    .connectTimeout(Duration.ofSeconds(3)) // WAJIB!
     .build();
 
 HttpRequest req = HttpRequest.newBuilder()
     .uri(URI.create("https://api.example.com/v1/rates"))
-    .timeout(Duration.ofSeconds(5)) // WAJIB set request timeout!
-    .header("Accept", "application/json")
+    .timeout(Duration.ofSeconds(5))        // WAJIB!
     .GET()
     .build();
-
-HttpResponse<String> res = client.send(req, HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
 ```
-**Aturan Senior**:
-- **Reuse** 1 instance `HttpClient` (thread-safe & punya connection pool internal), jangan buat baru setiap request!
-- **SELALU** set `connectTimeout` dan request `timeout`! Tanpa timeout, server pihak ketiga yang macet akan menggantung thread Tomcat selamanya (*cascading failure*).
 
----
-
-## 4. Arsitektur Servlet & Filter Chain (Di Balik Spring MVC)
-
+### Perjalanan 1 HTTP Request di Spring Boot
 ```mermaid
 flowchart LR
-    REQ["HTTP Request"] --> F1["Filter 1 (TraceId / MDC)"]
-    F1 --> F2["Filter 2 (Spring Security)"]
+    REQ["HTTP Request"] --> F1["Servlet Filter (MDC / TraceId)"]
+    F1 --> F2["Security Filter Chain"]
     F2 --> DS["DispatcherServlet"]
     DS --> IC["HandlerInterceptor"]
     IC --> CTRL["@RestController"]
 ```
-- **Servlet Filter** berada di level Jakarta Servlet (sebelum masuk Spring MVC) → cocok untuk `MDC` logging, CORS, dan Spring Security.
-- **HandlerInterceptor** berada di level Spring MVC (punya akses ke handler method / anotasi controller).
-- **HTTP Status Code wajib akurat**:
-  - `200 OK`, `201 Created`, `204 No Content`
-  - `400 Bad Request` (validasi gagal), `401 Unauthorized` (belum login/token invalid), `403 Forbidden` (login tapi tidak punya akses), `404 Not Found`, `409 Conflict` (duplicate data / optimistic lock), `422 Unprocessable Entity` (business rule gagal), `429 Too Many Requests`
-  - `500 Internal Server Error`, `502/503/504` (masalah upstream/gateway)
+- **Filter:** level Servlet (sebelum Spring MVC) — cocok untuk MDC, CORS, Security.
+- **Interceptor:** level Spring MVC (bisa melihat anotasi handler Controller).
 
 ---
 
-## 5. Puzzle Pemahaman
+## 🔴 Level 3 — Lanjutan & Expert (Jebakan Produksi)
 
-### Puzzle 17.1 — `401` vs `403`
-User sudah mengirim JWT token yang **valid & belum expired**, tapi mencoba mengakses endpoint `DELETE /admin/users/5` padahal rolenya hanya `CUSTOMER`. Status HTTP mana yang benar?
-<details>
-<summary>Lihat Kunci & Pembahasan</summary>
-
-**`403 Forbidden`!**
-- `401 Unauthorized` = *Authentication* gagal (siapa kamu? belum login / token salah/expired).
-- `403 Forbidden` = *Authorization* gagal (saya tahu siapa kamu, tapi kamu tidak punya izin!).
-</details>
-
-### Puzzle 17.2 — Bahaya Membuat `HttpClient` di Dalam Method Request
-Apa akibatnya jika sebuah endpoint membuat `HttpClient.newHttpClient()` baru setiap kali ada request masuk, dan tidak mengatur timeout?
-<details>
-<summary>Lihat Kunci & Pembahasan</summary>
-
-1. Tidak ada *connection reuse* (TCP/TLS handshake ulang terus → lambat & boros CPU/socket/file descriptor!).
-2. Tanpa timeout, jika upstream hang, thread worker Tomcat ikut hang sampai seluruh server mati (*thread exhaustion*).
-</details>
-
-### Puzzle 17.3 — Tantangan Coding (TDD)
-Buka [MiniValidationPuzzle.java](../src/main/java/org/lamz/puzzles/m17_validation_http/MiniValidationPuzzle.java) — kamu akan membuat **Mini Annotation Validator** sendiri berbasis Reflection (`@MinVal`, `@MaxLength`, `@Required`) yang mengembalikan daftar `ValidationError(field, message)` persis seperti cara kerja `@Valid` di Spring Boot!
-```powershell
-.\gradlew.bat test --tests "org.lamz.puzzles.m17_validation_http.MiniValidationPuzzleTest"
-```
+1. **`HttpClient` tanpa Timeout:** Jika server pihak ketiga hang, thread Tomcat ikut hang selamanya (*cascading failure*).
+2. **Validasi Format vs Aturan Bisnis:** `@NotBlank`/`@Min` untuk format input API di Controller; aturan "saldo cukup" atau "email belum terdaftar" tetap di **Service/Domain layer**!
+3. **Membaca Field Reflection pada `record`:** `target.getClass().getDeclaredFields()` tetap bisa membaca komponen `record` dengan `field.setAccessible(true)` dan `field.get(target)`.
 
 ---
 
-## 6. Checklist Sebelum Lanjut
-- [ ] Saya paham gimana `@Valid` bekerja menggunakan Reflection untuk mengumpulkan semua error field sekaligus.
-- [ ] Saya selalu mengatur `connectTimeout` dan request `timeout` pada HTTP client serta me-reuse instance-nya.
-- [ ] Saya paham bedanya Filter vs Interceptor, dan kapan pakai `400`, `401`, `403`, `404`, `409`, `429`.
-- [ ] Semua test di `MiniValidationPuzzleTest` lulus 100%.
+## 🧩 Tantangan Puzzle Bertingkat
+
+### A. Puzzle Teori
+#### 🟢 Puzzle 17.1 — `401` vs `403`
+User mengirim JWT valid milik role `CUSTOMER`, tapi memanggil `DELETE /admin/users/5`. Status HTTP yang benar?
+<details><summary>✅ Kunci & Pembahasan</summary><strong><code>403 Forbidden</code>!</strong> <code>401</code> = belum terautentikasi (siapa kamu?), <code>403</code> = sudah terautentikasi tapi tidak punya hak akses.</details>
+
+---
+
+### B. Puzzle Coding (TDD di [MiniValidationPuzzle.java](../src/main/java/org/lamz/puzzles/m17_validation_http/MiniValidationPuzzle.java))
+
+Jalankan test: `.\gradlew.bat test --tests "org.lamz.puzzles.m17_validation_http.MiniValidationPuzzleTest"`
+
+| Tingkat | Method | Hint |
+| :---: | :--- | :--- |
+| 🟡 | `validate(Object target)` | <details><summary>💡 Hint</summary>Loop <code>for (Field field : target.getClass().getDeclaredFields())</code> → <code>field.setAccessible(true);</code> → <code>Object val = field.get(target);</code>. Cek ketiga anotasi secara <strong>terpisah</strong> (pakai <code>if</code>, bukan <code>else if</code>!) agar semua pelanggaran terkumpul. Bungkus <code>IllegalAccessException</code> ke <code>RuntimeException</code>.</details> |
+
+---
+
+## 📏 Rubrik Penilaian Mandiri
+- **🥉 Bronze:** Hafal HTTP status code utama (`200/201/400/401/403/404/409/429/500`).
+- **🥈 Silver:** Semua test di `MiniValidationPuzzleTest` **hijau**!
+- **🥇 Gold:** Paham beda Filter vs Interceptor dan kenapa `HttpClient` wajib di-reuse + punya timeout.
 
 Lanjut ke **[18-java-design-pattern-dan-solid.md](18-java-design-pattern-dan-solid.md)** →
