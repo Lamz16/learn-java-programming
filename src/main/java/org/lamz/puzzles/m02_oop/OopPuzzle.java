@@ -1,6 +1,8 @@
 package org.lamz.puzzles.m02_oop;
 
 import java.math.BigDecimal;
+import java.math.RoundingMode;
+import java.util.Objects;
 
 /**
  * Modul 02 — Java OOP Puzzle.
@@ -28,7 +30,12 @@ public final class OopPuzzle {
         private BigDecimal balance;
 
         public BankAccount(String accountId, BigDecimal initialBalance) {
-            throw new UnsupportedOperationException("TODO: validasi accountId tidak blank & initialBalance >= 0");
+            if (accountId == null || accountId.isBlank() || initialBalance == null || initialBalance.compareTo(BigDecimal.ZERO) <= 0) {
+                throw new InsufficientBalanceException("Account ID is null or zero");
+            }
+
+            this.accountId = accountId;
+            this.balance = initialBalance;
         }
 
         public String getAccountId() {
@@ -41,7 +48,10 @@ public final class OopPuzzle {
 
         /** Tambah saldo. Tolak amount null atau <= 0 dengan IllegalArgumentException. */
         public void deposit(BigDecimal amount) {
-            throw new UnsupportedOperationException("TODO: implement deposit");
+            if (amount == null ||  amount.compareTo(BigDecimal.ZERO) <= 0) {
+                throw new IllegalArgumentException("Invalid amount");
+            }
+            this.balance = this.balance.add(amount);
         }
 
         /**
@@ -49,7 +59,15 @@ public final class OopPuzzle {
          * Jika saldo tidak cukup, lempar {@link InsufficientBalanceException}.
          */
         public void withdraw(BigDecimal amount) {
-            throw new UnsupportedOperationException("TODO: implement withdraw");
+            if (amount == null ||  amount.compareTo(BigDecimal.ZERO) <= 0) {
+                throw new IllegalArgumentException("Invalid amount");
+            }
+
+            if (this.balance.compareTo(amount) <= 0) {
+                throw new InsufficientBalanceException("Saldo tidak cukup: " + balance);
+            }
+
+            this.balance = this.balance.subtract(amount);
         }
     }
 
@@ -60,12 +78,20 @@ public final class OopPuzzle {
 
     /** Kembalikan strategi diskon persentase (mis. 0.10 = diskon 10%, dibulatkan HALF_UP scale 2). */
     public static DiscountPolicy percentageDiscount(BigDecimal rate) {
-        throw new UnsupportedOperationException("TODO: implement percentageDiscount");
+        if (rate == null ) {
+            throw new IllegalArgumentException("Invalid rate");
+        }
+
+        return price -> price.subtract(price.multiply(rate)).setScale(2, RoundingMode.HALF_UP);
     }
 
     /** Kembalikan strategi diskon nominal tetap (harga akhir tidak boleh negatif; minimal 0). */
     public static DiscountPolicy flatDiscount(BigDecimal flatAmount) {
-        throw new UnsupportedOperationException("TODO: implement flatDiscount");
+        if (flatAmount == null || flatAmount.compareTo(BigDecimal.ZERO) <= 0) {
+            throw new IllegalArgumentException("Invalid flat amount");
+        }
+
+        return price -> price.subtract(flatAmount).max(BigDecimal.ZERO);
     }
 
     /**
@@ -89,12 +115,14 @@ public final class OopPuzzle {
 
         @Override
         public boolean equals(Object o) {
-            throw new UnsupportedOperationException("TODO: implement equals");
+            if (this == o) return true;
+            if (!(o instanceof SkuKey other)) return false;
+            return Objects.equals(code, other.code);
         }
 
         @Override
         public int hashCode() {
-            throw new UnsupportedOperationException("TODO: implement hashCode");
+            return Objects.hash(this.code);
         }
     }
 }
