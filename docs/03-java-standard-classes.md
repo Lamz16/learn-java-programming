@@ -5,84 +5,104 @@
 - **Prasyarat:** Modul 01 & 02
 - **Estimasi Waktu:** 3–4 jam
 - **Puzzle Coding:** [StandardClassesPuzzle.java](../src/main/java/org/lamz/puzzles/m03_standard_classes/StandardClassesPuzzle.java) · **Test:** [StandardClassesPuzzleTest.java](../src/test/java/org/lamz/puzzles/m03_standard_classes/StandardClassesPuzzleTest.java)
-- **Target Terukur:** Bisa mengolah teks secara efisien (`StringBuilder`/`StringJoiner`), menghitung uang dengan akurat (`BigDecimal`), menangani nilai kosong secara elegan (`Optional`), dan menyamarkan data sensitif untuk log.
+- **Target Terukur:** Mengolah teks secara efisien (`StringBuilder`/`StringJoiner`), menghitung uang dengan akurat (`BigDecimal` + `RoundingMode`), memakai `Optional` secara idiomatik (anti `orElse` eager trap), menyamarkan PII di log, serta memilih `SecureRandom` & `Pattern` thread-safe.
 
 ---
 
-## 🟢 Level 1 — Pemula (Alat Bawaan JDK yang Dipakai Setiap Hari)
+## 🟢 Level 1 — Pemula (Alat Bawaan JDK Sehari-hari)
 
-### 1.1 `String` Bersifat Immutable & Kenapa Ada `StringBuilder`
-Setiap kali kamu menulis `s = s + "a"` di dalam loop, Java membuat objek `String` baru berulang kali (boros memori!). Solusinya: pakai **`StringBuilder`** (atau **`StringJoiner`** untuk menggabungkan teks dengan pemisah):
-
+### 1.1 `String` Immutable, `StringBuilder` & `StringJoiner`
+`String` di Java **tidak pernah bisa diubah isinya**. Setiap `s = s + "x"` di dalam loop membuat objek baru terus-menerus (`O(n²)` alokasi memory).
 ```java
-// Menggabungkan list dengan pemisah ", "
+// Menggabungkan teks non-blank dengan pemisah ", "
 StringJoiner joiner = new StringJoiner(", ");
-joiner.add("java");
-joiner.add("spring");
-joiner.add("boot");
-System.out.println(joiner.toString()); // Output: java, spring, boot
+for (String item : items) {
+    if (item != null && !item.isBlank()) {
+        joiner.add(item.strip());
+    }
+}
+String result = joiner.toString();
 ```
-Method `String` penting lainnya:
-- `s.strip()` → buang spasi di kiri & kanan (lebih modern & Unicode-aware dari `trim()`).
-- `s.isBlank()` → `true` jika `""` atau hanya spasi.
-- `s.substring(0, 4)` → ambil indeks 0, 1, 2, 3 (indeks akhir *eksklusif*).
-- `"*".repeat(4)` → menghasilkan `"****"` (Java 11+!).
+Helper `String` Java 11–21 yang wajib hafal: `isBlank()`, `strip()`, `repeat(n)`, `lines()`, `formatted(...)`, dan Text Blocks `"""..."""`.
 
-### 1.2 `BigDecimal` — Wajib untuk Uang & Harga!
-Jangan pernah menghitung uang dengan `double` karena `0.1 + 0.2 == 0.30000000000000004`!
+### 1.2 `BigDecimal` — Hukum Wajib untuk Uang & Saldo
 ```java
-// BENAR: gunakan konstruktor String!
-BigDecimal harga = new BigDecimal("100");
-BigDecimal perOrang = harga.divide(new BigDecimal("3"), 2, RoundingMode.HALF_UP);
-System.out.println(perOrang); // Output: 33.33
+// ❌ SALAH: mewarisi error floating-point biner!
+BigDecimal bad = new BigDecimal(0.1); // 0.100000000000000005551115123...
 
-// Cara membandingkan nilai uang: selalu pakai compareTo!
-BigDecimal a = new BigDecimal("100.0");
-BigDecimal b = new BigDecimal("100.00");
-System.out.println(a.equals(b));           // false (karena beda jumlah nol di belakang koma!)
-System.out.println(a.compareTo(b) == 0);   // true  (secara nilai matematis sama!)
+// ✅ BENAR: konstruktor String atau BigDecimal.valueOf(...)
+BigDecimal subtotal = new BigDecimal("100");
+BigDecimal perPerson = subtotal.divide(new BigDecimal("3"), 2, RoundingMode.HALF_UP); // 33.33
+
+// ✅ SELALU bandingkan nilai uang dengan compareTo!
+new BigDecimal("100.0").equals(new BigDecimal("100.00"));         // false (beda scale!)
+new BigDecimal("100.0").compareTo(new BigDecimal("100.00")) == 0; // true!
 ```
-*(Kalau tidak memberi `scale` dan `RoundingMode` saat membagi `100 / 3`, `BigDecimal` langsung melempar `ArithmeticException: Non-terminating decimal expansion`!)*
+**Kebijakan pembulatan finansial:**
+- `RoundingMode.HALF_UP` — paling umum di invoice/e-commerce Indonesia.
+- `RoundingMode.HALF_EVEN` (*banker's rounding*) — mengurangi bias kumulatif pada jutaan perhitungan bunga/rekonsiliasi bank. *(Tanyakan kebijakan finance perusahaanmu!)*
 
-### 1.3 `Optional<T>` — Kotak yang Bisa Isi atau Kosong
-**Masalah:** Return value `null` sering membuat pemanggil lupa ngecek dan terkena `NullPointerException`.
-
-**Solusi:** `Optional<T>` memaksa pemanggil sadar bahwa data bisa tidak ada:
+### 1.3 `Optional<T>` — Pengganti Return `null`
 ```java
-Optional<String> hasil = Optional.ofNullable(cariUser()); // aman walau cariUser() return null
+Optional<String> maybeEmail = userRepo.findEmailById(userId);
 
-// Ambil isi atau fallback default:
-String nama = hasil.orElse("Guest");
-
-// Ambil isi atau jalankan fungsi fallback HANYA jika kosong (LAZY!):
-String namaLazy = hasil.orElseGet(() -> ambilDariDatabase());
-
-// Ambil isi atau lempar exception bisnis:
-String wajibAda = hasil.orElseThrow(() -> new IllegalStateException("User tidak ditemukan"));
+// Cara yang BENAR (declarative chaining):
+String email = maybeEmail
+    .map(String::strip)
+    .filter(e -> !e.isBlank())
+    .orElseThrow(() -> new NotFoundException("Email user tidak ditemukan: " + userId));
 ```
 
-### 1.4 `Objects`, `UUID`, `Base64`
-- `Objects.requireNonNull(obj, "tidak boleh null")` → gagal cepat di constructor.
-- `Objects.equals(a, b)` → perbandingan null-safe.
-- `UUID.randomUUID().toString()` → membuat ID unik acak (dipakai untuk `traceId` / `idempotencyKey`).
-- `Base64.getEncoder()` → **encoding** biner ke teks (ingat: Base64 BUKAN enkripsi!).
+### 1.4 `Objects`, `UUID`, `Base64`, `SecureRandom`
+- `Objects.requireNonNull(arg, "arg wajib diisi")` → *fail-fast* di constructor.
+- `UUID.randomUUID().toString()` → public ID, `traceId`, `idempotencyKey`.
+- `Base64.getUrlEncoder().withoutPadding()` → encoding aman untuk URL (ingat: Base64 adalah **encoding, BUKAN enkripsi!**).
+- `SecureRandom` → wajib untuk OTP, reset password token, API secret! **Jangan** pakai `java.util.Random` (bisa ditebak dari seed waktu!).
 
 ---
 
-## 🟡 Level 2 — Menengah (Idiomatic Style & Spring Boot)
+## 🟡 Level 2 — Menengah (PR Review & Standar Spring Boot)
 
-- **Chaining `Optional`:** `userRepo.findById(id).map(User::email).filter(e -> !e.isBlank()).orElseThrow(...)`.
-- **Aturan `Optional` di Spring Boot:** Gunakan sebagai **return type** saja (seperti `JpaRepository.findById`). Jangan pakai `Optional` sebagai field `@Entity`, field DTO, atau parameter method!
-- **Regex (`Pattern`):** `String.matches(regex)` meng-compile regex ulang setiap kali dipanggil. Simpan sebagai konstanta `private static final Pattern EMAIL_PATTERN = Pattern.compile(...);` (thread-safe!).
-- **`SecureRandom`:** Untuk OTP / token keamanan, **selalu** pakai `SecureRandom`, bukan `java.util.Random` (bisa ditebak!).
+### Senior PR Code Review: `Optional` & `Pattern`
+```java
+// ❌ PR Junior — memanggil .get() tanpa cek, plus orElse() eager, plus regex compile tiap request!
+public String getDisplayName(Long userId) {
+    Optional<User> opt = userRepo.findById(userId);
+    String name = opt.map(User::getName).orElse(fetchDefaultFromRemoteApi()); // SELALU nembak API!
+    if (name.matches("^[a-zA-Z ]+$")) { // regex di-compile ulang tiap request!
+        return name;
+    }
+    return "Guest";
+}
+
+// ✅ Versi Di-approve Senior
+private static final Pattern ALPHA_SPACE = Pattern.compile("^[a-zA-Z ]+$"); // thread-safe!
+
+public String getDisplayName(Long userId) {
+    String name = userRepo.findById(userId)
+        .map(User::getName)
+        .orElseGet(this::fetchDefaultFromRemoteApi); // LAZY: hanya dipanggil jika kosong!
+    return ALPHA_SPACE.matcher(name).matches() ? name : "Guest";
+}
+```
+**Aturan Spring Boot untuk `Optional`:** Hanya sebagai **return type** method! Jangan jadikan field `@Entity`/DTO atau parameter method (tidak `Serializable` & memperumit API).
 
 ---
 
-## 🔴 Level 3 — Lanjutan & Expert (Jebakan Produksi)
+## 🔴 Level 3 — Lanjutan & Expert (War Stories & Jebakan Produksi)
 
-1. **`orElse(mahal())` vs `orElseGet(() -> mahal())`:** Di Java, argumen method selalu dievaluasi **sebelum** method dipanggil! Jadi `Optional.of("ADA").orElse(queryDb())` **TETAP menjalankan `queryDb()`!** Wajib pakai `orElseGet`.
-2. **String Pool & Constant Folding:** `"ja" + "va"` dihitung saat compile (masuk String Pool), sedangkan `var p = "ja"; p + "va"` dibuat di Heap saat runtime.
-3. **Logging Data Sensitif:** Nomor HP, email, KTP, token JWT, dan password **wajib di-masking** sebelum dicatat di log agar lolos audit keamanan (UU PDP / ISO 27001 / PCI-DSS).
+### 💀 War Story #1 — Lonjakan Latensi & Tagihan API Pihak Ketiga Karena `orElse()`!
+- **Gejala:** Setiap request checkout membutuhkan tambahan ~120 ms dan bill panggilan layanan eksternal naik 10x lipat, padahal 95% data user **sudah ada di Redis cache**!
+- **Root Cause:** `cache.find(key).orElse(externalClient.fetch(key))` — di Java, argumen method dievaluasi **sebelum** `orElse()` berjalan! Jadi walau cache HIT, `externalClient.fetch(key)` tetap dieksekusi 100% setiap request!
+- **Fix:** Ganti ke `.orElseGet(() -> externalClient.fetch(key))` → latency turun drastis dan bill turun 95%.
+
+### 💀 War Story #2 — Regex Catastrophic Backtracking (*ReDoS*) Membuat CPU 100%!
+- **Gejala:** 1 HTTP request dengan email aneh (`"a".repeat(40) + "!"`) membuat 1 CPU core terkunci 100% selama beberapa menit!
+- **Root Cause:** Regex nested quantifier seperti `^([a-zA-Z0-9]+)*@example.com$` memicu *exponential backtracking* (`O(2ⁿ)`).
+- **Fix:** Hindari nested quantifier `(a+)+`, batasi panjang input (`@Size(max = 254)`) sebelum menjalankan regex, dan gunakan Jakarta `@Email` / parser standar!
+
+### 💀 War Story #3 — Selisih 1 Rupiah pada Split Bill
+Saat membagi `Rp100.000` ke 3 orang (`33.333,33` × 3 = `99.999,99`), ada **sisa `Rp0,01`!** Dalam sistem finansial nyata, **sisa pembulatan wajib dialokasikan ke baris terakhir (atau akun *rounding adjustment*)**, bukan dibuang diam-diam — supaya `sum(parts) == total` tetap terjaga!
 
 ---
 
@@ -90,41 +110,31 @@ String wajibAda = hasil.orElseThrow(() -> new IllegalStateException("User tidak 
 
 ### A. Puzzle Teori
 #### 🟢 Puzzle 3.1 — `BigDecimal.equals` vs `compareTo`
-```java
-BigDecimal a = new BigDecimal("50.0");
-BigDecimal b = new BigDecimal("50.00");
-System.out.println(a.equals(b) + " | " + (a.compareTo(b) == 0));
-```
-<details><summary>✅ Kunci & Pembahasan</summary>Output: <code>false | true</code>. <code>equals()</code> mengecek scale juga (1 vs 2), sedangkan <code>compareTo()</code> hanya membandingkan nilai angka.</details>
+`new BigDecimal("50.0").equals(new BigDecimal("50.00"))` vs `.compareTo(...) == 0`?
+<details><summary>✅ Kunci & Pembahasan</summary><code>false</code> dan <code>true</code>. <code>equals</code> mengecek scale; <code>compareTo</code> membandingkan nilai matematis.</details>
 
-#### 🟡 Puzzle 3.2 — Jebakan `Optional.orElse()`
-```java
-static String db() { System.out.println("QUERY!"); return "FALLBACK"; }
-String r = Optional.of("CACHE").orElse(db());
-System.out.println(r);
-```
-<details><summary>💡 Hint</summary>Kapan Java mengevaluasi argumen <code>db()</code> di dalam <code>orElse(db())</code>?</details>
-<details><summary>✅ Kunci & Pembahasan</summary>Mencetak <code>QUERY!</code> lalu <code>CACHE</code>! Gunakan <code>orElseGet(() -&gt; db())</code> agar <code>db()</code> tidak dipanggil saat Optional ada isinya.</details>
+#### 🟡 Puzzle 3.2 — `Optional.orElse()` Eager Evaluation
+`Optional.of("HIT").orElse(callDb())` — apakah `callDb()` dipanggil?
+<details><summary>✅ Kunci & Pembahasan</summary><strong>YA!</strong> Argumen selalu dievaluasi sebelum method berjalan. Wajib gunakan <code>orElseGet(this::callDb)</code>.</details>
 
 ---
 
 ### B. Puzzle Coding (TDD di [StandardClassesPuzzle.java](../src/main/java/org/lamz/puzzles/m03_standard_classes/StandardClassesPuzzle.java))
-
 Jalankan test: `.\gradlew.bat test --tests "org.lamz.puzzles.m03_standard_classes.StandardClassesPuzzleTest"`
 
 | Tingkat | Method | Hint |
 | :---: | :--- | :--- |
-| 🟢 | `splitBill(BigDecimal, int)` | <details><summary>💡 Hint</summary>Validasi <code>total == null || parts &lt;= 0</code> → <code>total.divide(BigDecimal.valueOf(parts), 2, RoundingMode.HALF_UP)</code>.</details> |
-| 🟢 | `isSameMoney(BigDecimal, BigDecimal)` | <details><summary>💡 Hint</summary>Jika <code>a == b</code> return <code>true</code> (menangani null-null); jika salah satu null return <code>false</code>; selain itu <code>a.compareTo(b) == 0</code>.</details> |
-| 🟡 | `resolveWithLazyFallback(Optional, Supplier)` | <details><summary>💡 Hint</summary>Satu baris: <code>maybeValue.orElseGet(fallback)</code>!</details> |
-| 🟡 | `maskPhoneForLog(String)` | <details><summary>💡 Hint</summary>Trim/strip dulu. Jika null/blank → <code>""</code>. Jika <code>len &lt;= 8</code> → <code>"****"</code>. Selain itu: <code>clean.substring(0, 4) + "*".repeat(len - 8) + clean.substring(len - 4)</code>.</details> |
-| 🟢 | `joinNonBlank(List<String>)` | <details><summary>💡 Hint</summary>Pakai <code>StringJoiner(", ")</code> di dalam loop, skip jika <code>s == null || s.isBlank()</code>, tambahkan <code>s.strip()</code>.</details> |
+| 🟢 | `splitBill(BigDecimal, int)` | <details><summary>💡 Hint</summary>Validasi <code>total == null || parts &lt;= 0</code> → <code>divide(BigDecimal.valueOf(parts), 2, RoundingMode.HALF_UP)</code>.</details> |
+| 🟢 | `isSameMoney(BigDecimal, BigDecimal)` | <details><summary>💡 Hint</summary><code>if (a == b) return true; if (a == null || b == null) return false; return a.compareTo(b) == 0;</code>.</details> |
+| 🟡 | `resolveWithLazyFallback(Optional, Supplier)` | <details><summary>💡 Hint</summary><code>maybeValue.orElseGet(fallback)</code>.</details> |
+| 🟡 | `maskPhoneForLog(String)` | <details><summary>💡 Hint</summary>Null/blank → <code>""</code>; panjang ≤ 8 → <code>"****"</code>; selain itu 4 awal + <code>"*".repeat(len - 8)</code> + 4 akhir.</details> |
+| 🟢 | `joinNonBlank(List<String>)` | <details><summary>💡 Hint</summary><code>StringJoiner(", ")</code>, skip null/blank, <code>add(s.strip())</code>.</details> |
 
 ---
 
 ## 📏 Rubrik Penilaian Mandiri
-- **🥉 Bronze:** Bisa memakai `StringJoiner`/`StringBuilder`, `strip()`, `isBlank()`, dan `BigDecimal.divide` dengan `RoundingMode`.
-- **🥈 Silver:** Semua test di `StandardClassesPuzzleTest` **hijau** & paham beda `orElse` vs `orElseGet`.
-- **🥇 Gold:** Bisa menjelaskan bahaya `new BigDecimal(double)`, kenapa `Pattern` harus `static final`, dan aturan masking log produksi.
+- **🥉 Bronze:** Bisa memakai `StringJoiner`/`StringBuilder`, `BigDecimal.divide` dengan `RoundingMode`, dan `Optional`.
+- **🥈 Silver:** Semua test di `StandardClassesPuzzleTest` **hijau** & tidak pernah memakai `orElse()` untuk operasi mahal.
+- **🥇 Gold:** Bisa menjelaskan sisa pembulatan split bill, ReDoS pada regex, `SecureRandom`, dan masking PII untuk kepatuhan audit.
 
 Lanjut ke **[04-java-generics.md](04-java-generics.md)** →
