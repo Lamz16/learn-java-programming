@@ -3,59 +3,34 @@
 ## 🧭 Peta Modul & Prasyarat
 - **Tingkat:** 🥇 Senior / Expert Backend
 - **Prasyarat:** Modul 01 (Stack/Heap), 06 (Lambda), 09 (`try-with-resources`)
-- **Estimasi Waktu:** 5 jam
+- **Estimasi Waktu:** 5–6 jam
 - **Puzzle Coding:** [ConcurrencyPuzzle.java](../src/main/java/org/lamz/puzzles/m15_thread/ConcurrencyPuzzle.java) · **Test:** [ConcurrencyPuzzleTest.java](../src/test/java/org/lamz/puzzles/m15_thread/ConcurrencyPuzzleTest.java)
-- **Target Terukur:** Paham kenapa server Spring Boot bersifat multithread, mampu mencegah *race condition* (`AtomicInteger`), mencegah *deadlock* (lock ordering), dan menjalankan task paralel memakai **Virtual Threads Java 21**.
+- **Target Terukur:** Mengamankan bean `@Service` singleton multithread, mencegah *race condition* & *deadlock*, mengatur `ThreadPoolExecutor` / `CompletableFuture` dengan timeout, memakai **Virtual Threads Java 21**, dan mampu membaca **Thread Dump (`jstack`)** saat insiden freeze.
 
 ---
 
-## 🟢 Level 1 — Pemula (Analogi Kasir & Masalah Berbagi Data)
+## 🟢 Level 1 — Pemula (Kenapa Spring Boot Itu Multithread?)
 
-Setiap HTTP request di Spring Boot dilayani oleh **1 thread** (bayangkan 1 pelayan restoran). Sementara `@Service` secara default adalah **SINGLETON** (1 buku catatan bersama untuk 200 pelayan sekaligus!).
-
-**Aturan Nomor 1 Spring Boot:**
+Setiap HTTP request masuk dilayani 1 thread Tomcat (default ~200 worker thread), sedangkan bean **`@Service` / `@Controller` / `@Repository` hanya ada 1 instance (SINGLETON)** yang dibagi bersama seluruh thread!
 ```java
 @Service
-public class DiscountService {
-    private BigDecimal currentDiscount; // ❌ BENCANA! User A dan User B saling menimpa nilai!
+public class PromoService {
+    private String currentUserId; // ❌ BENCANA! User A dan User B saling menimpa!
+    private final DateFormat fmt = new SimpleDateFormat("yyyy-MM-dd"); // ❌ TIDAK thread-safe!
 }
 ```
-Simpan data per-request di **variabel lokal** (di Stack milik thread itu sendiri), bukan di field `@Service`!
+**Aturan #1:** Semua bean Spring wajib **stateless** (hanya field `private final` berupa dependency/config immutable).
 
-### Race Condition & Solusi Pertama: `AtomicInteger`
-`count++` terlihat 1 baris, tapi di CPU sebenarnya **3 langkah**: *baca → tambah 1 → tulis balik*. Dua thread bisa membaca angka `10` bersamaan, keduanya menulis `11` (1 hitungan **hilang**!).
-```java
-AtomicInteger counter = new AtomicInteger(0);
-counter.incrementAndGet(); // 1 operasi ATOMIC — tidak bisa dipotong thread lain!
-```
+Untuk counter bersama, gunakan **`AtomicInteger`** (bukan `int count++` yang terdiri dari 3 langkah *read → add → write*!).
 
 ---
 
-## 🟡 Level 2 — Menengah (`ExecutorService`, Lock Ordering & Virtual Threads)
+## 🟡 Level 2 — Menengah (Pool, `CompletableFuture` Timeout, Lock Ordering & Virtual Threads)
 
-### Java 21 Virtual Threads (`Executors.newVirtualThreadPerTaskExecutor()`)
-Dulu membuat 10.000 thread OS akan menghabiskan ~10 GB RAM. Di **Java 21**, *Virtual Thread* sangat ringan (dikelola JVM) — cocok sekali untuk kerjaan **I/O-bound** (query DB, panggil REST API, Redis):
+### 1. Deadlock-Free Transfer (*Lock Ordering*)
+Selalu kunci lock berdasarkan urutan deterministik (mis. `id` terkecil dulu), dan selalu `unlock()` di `finally`!
 ```java
-// try-with-resources otomatis menunggu semua task selesai lalu menutup executor!
-try (var executor = Executors.newVirtualThreadPerTaskExecutor()) {
-    List<Future<String>> futures = tasks.stream()
-        .map(task -> executor.submit(task::get))
-        .toList();
-
-    List<String> results = new ArrayList<>();
-    for (Future<String> f : futures) {
-        results.add(f.get()); // mengambil hasil sesuai urutan input!
-    }
-    return results;
-}
-```
-*(Di Spring Boot 3.2+, cukup set `spring.threads.virtual.enabled=true`!)*
-
-### Deadlock & Cara Mengalahkannya (*Lock Ordering*)
-**Deadlock:** Thread 1 mengunci Dompet A lalu menunggu Dompet B; bersamaan Thread 2 mengunci Dompet B lalu menunggu Dompet A → **keduanya beku selamanya!**
-
-**Solusi Pasti:** **Selalu kunci ID terkecil dulu**, baru ID terbesar — dan selalu `unlock()` di `finally`!
-```java
+if (from.getId() == to.getId()) return; // cegah self-transfer deadlock/double-lock
 Wallet first  = from.getId() < to.getId() ? from : to;
 Wallet second = from.getId() < to.getId() ? to   : from;
 
@@ -73,48 +48,66 @@ try {
 }
 ```
 
-### `CompletableFuture` untuk Memanggil 2 API Paralel
+### 2. `CompletableFuture` Produksi (WAJIB Custom Executor + Timeout!)
 ```java
-var userF = CompletableFuture.supplyAsync(() -> fetchUser(id), executor);
-var ordersF = CompletableFuture.supplyAsync(() -> fetchOrders(id), executor);
-var dashboard = userF.thenCombine(ordersF, Dashboard::new).join();
+CompletableFuture<UserDto> userF = CompletableFuture
+    .supplyAsync(() -> userClient.fetch(id), ioExecutor)
+    .orTimeout(3, TimeUnit.SECONDS); // Java 9+! Jangan biarkan menggantung selamanya!
+
+CompletableFuture<List<OrderDto>> ordersF = CompletableFuture
+    .supplyAsync(() -> orderClient.fetch(id), ioExecutor)
+    .orTimeout(3, TimeUnit.SECONDS)
+    .exceptionally(ex -> List.of()); // graceful degradation jika riwayat order sedang gangguan!
+
+DashboardDto result = userF.thenCombine(ordersF, DashboardDto::new).join();
 ```
+
+### 3. Java 21 Virtual Threads (`Executors.newVirtualThreadPerTaskExecutor()`)
+Ringan, murah dibuat jutaan buah, ideal untuk **I/O-bound** (DB/HTTP/Redis). Di Spring Boot 3.2+: `spring.threads.virtual.enabled=true`.
+- **PENTING:** Virtual thread **bukan** peluru ajaib untuk memukul database lebih keras! Jika 10.000 virtual thread menyerbu HikariCP ukuran 10, tetap saja 9.990 mengantre (bahkan berisiko OOM). Gunakan **`Semaphore`** / rate limiter jika perlu membatasi konkurensi ke downstream!
+- **CPU-bound** (kompresi gambar, hashing bcrypt, enkripsi) tetap gunakan platform thread pool seukuran jumlah CPU core!
 
 ---
 
-## 🔴 Level 3 — Lanjutan & Expert (Jebakan Produksi)
+## 🔴 Level 3 — Lanjutan & Expert (War Stories & Membaca Thread Dump)
 
-1. **`volatile` ≠ Thread-Safe Counter:** `volatile` hanya menjamin *visibility* antar CPU core, **BUKAN** atomicity untuk `count++`! Gunakan `AtomicInteger` / `AtomicLong` / `LongAdder`.
-2. **`ConcurrentHashMap` Check-Then-Act Bug:** `if (!map.containsKey(k)) map.put(k, v);` **bukan** operasi atomic! Gunakan **`map.computeIfAbsent(k, ...)`**.
-3. **Virtual Thread Pinning (Java 21):** Hindari melakukan blocking I/O (DB/HTTP) di dalam blok `synchronized` yang lama — pakai **`ReentrantLock`** (seperti di `Wallet` pada puzzle kita!).
-4. **Jangan Telan `InterruptedException`:** Jika menangkap `InterruptedException`, panggil `Thread.currentThread().interrupt();` agar shutdown server tidak menggantung!
+### 💀 War Story #1 — `Executors.newFixedThreadPool()` Diam-Diam Bikin OOMKilled!
+- **Root Cause:** `Executors.newFixedThreadPool(10)` memakai **`LinkedBlockingQueue` TANPA BATAS (kapasitas `Integer.MAX_VALUE`)**! Saat traffic naik dan worker lambat, antrean membengkak jutaan objek `Runnable` sampai Heap habis (`OOMKilled`)!
+- **Fix:** Selalu bangun **`new ThreadPoolExecutor(...)` secara eksplisit** dengan bounded queue (mis. `new ArrayBlockingQueue<>(500)`), nama thread jelas (memudahkan pembacaan log/dump!), dan `RejectedExecutionHandler` (`AbortPolicy` / `CallerRunsPolicy`).
+
+### 💀 War Story #2 — Virtual Thread *Pinning* di Java 21
+Di Java 21, melakukan blocking I/O (HTTP/JDBC) di dalam blok **`synchronized`** yang lama menempelkan (*pin*) virtual thread ke *carrier OS thread* sehingga seluruh throughput macet!
+- **Cara deteksi:** Jalankan JVM dengan flag **`-Djdk.tracePinnedThreads=short`**.
+- **Fix:** Ganti `synchronized` dengan **`ReentrantLock`** (atau upgrade ke Java 24+ yang sudah menyelesaikan pinning via JEP 491!).
+
+### Playbook On-Call: Cara Ambil & Baca Thread Dump Saat App Freeze!
+```powershell
+# 1. Lihat PID Java
+jcmd
+# 2. Ambil thread dump lengkap
+jcmd <PID> Thread.print > thread-dump.txt
+```
+Yang dicari pertama di `thread-dump.txt`:
+1. Cari kata **`deadlock`** (`Found one Java-level deadlock`).
+2. Hitung berapa thread Tomcat (`http-nio-8080-exec-*`) dalam status **`WAITING`** atau **`BLOCKED`** — lihat baris stack trace pertama dari package `com.perusahaan.*`!
+3. Jangan pernah telan `InterruptedException`: **selalu** `Thread.currentThread().interrupt();` agar graceful shutdown Docker/K8s berhasil dalam `< 30 detik`.
 
 ---
 
 ## 🧩 Tantangan Puzzle Bertingkat
-
-### A. Puzzle Teori
-#### 🟡 Puzzle 15.1 — `volatile int count = 0`
-2 thread masing-masing melakukan `count++` sebanyak 100.000 kali. Apakah hasilnya pasti 200.000?
-<details><summary>✅ Kunci & Pembahasan</summary><strong>Tidak!</strong> <code>volatile</code> hanya menjamin visibility, bukan atomicity read-modify-write. Pakai <code>AtomicInteger</code>.</details>
-
----
-
-### B. Puzzle Coding (TDD di [ConcurrencyPuzzle.java](../src/main/java/org/lamz/puzzles/m15_thread/ConcurrencyPuzzle.java))
-
 Jalankan test: `.\gradlew.bat test --tests "org.lamz.puzzles.m15_thread.ConcurrencyPuzzleTest"`
 
 | Tingkat | Method | Hint |
 | :---: | :--- | :--- |
-| 🟢 | `runThreadSafeCounter(int, int)` | <details><summary>💡 Hint</summary>Buat <code>AtomicInteger counter = new AtomicInteger(0);</code> lalu submit <code>threadCount</code> task di dalam <code>try (var exec = Executors.newVirtualThreadPerTaskExecutor())</code>.</details> |
-| 🟡 | `transferDeadlockFree(Wallet, Wallet, BigDecimal)` | <details><summary>💡 Hint</summary>Lihat contoh <em>Lock Ordering</em> (<code>first</code> vs <code>second</code>) lengkap di Level 2 di atas! Jangan lupa tangani kasus jika <code>from.getId() == to.getId()</code> (langsung return).</details> |
-| 🟡 | `runAllOnVirtualThreads(List<Supplier<T>>)` | <details><summary>💡 Hint</summary>Submit semua task dulu menjadi <code>List&lt;Future&lt;T&gt;&gt;</code> (agar berjalan <strong>paralel</strong>!), baru loop <code>f.get()</code> dan tangani <code>InterruptedException</code> (restore interrupt flag) / <code>ExecutionException</code>.</details> |
+| 🟢 | `runThreadSafeCounter` | <details><summary>💡 Hint</summary><code>AtomicInteger</code> + <code>try (var exec = Executors.newVirtualThreadPerTaskExecutor())</code>.</details> |
+| 🟡 | `transferDeadlockFree` | <details><summary>💡 Hint</summary>Lock ordering berdasarkan <code>getId()</code> (tangani juga <code>from.getId() == to.getId()</code>); unlock di <code>finally</code>.</details> |
+| 🟡 | `runAllOnVirtualThreads` | <details><summary>💡 Hint</summary>Submit semua task ke <code>List&lt;Future&lt;T&gt;&gt;</code> dulu agar paralel, baru kumpulkan hasil dengan <code>f.get()</code> (tangani <code>InterruptedException</code> dengan restore flag!).</details> |
 
 ---
 
 ## 📏 Rubrik Penilaian Mandiri
-- **🥉 Bronze:** Paham kenapa `@Service` Spring harus *stateless* (tanpa mutable instance field).
-- **🥈 Silver:** Semua test di `ConcurrencyPuzzleTest` **hijau** termasuk Virtual Threads & transfer bebas deadlock!
-- **🥇 Gold:** Bisa membedakan *visibility* (`volatile`) vs *atomicity* (`Atomic*`), bug *check-then-act* di `ConcurrentHashMap`, dan *pinning* di Java 21.
+- **🥉 Bronze:** Paham kenapa `@Service` wajib stateless & beda `int++` vs `AtomicInteger`.
+- **🥈 Silver:** Semua test di `ConcurrencyPuzzleTest` **hijau** (termasuk Virtual Threads & transfer bebas deadlock).
+- **🥇 Gold:** Bisa menjelaskan bahaya unbounded queue `newFixedThreadPool`, pinning Java 21, `orTimeout()` di `CompletableFuture`, dan membaca `jcmd Thread.print`.
 
 Lanjut ke **[16-java-reflection-dan-annotation.md](16-java-reflection-dan-annotation.md)** →
