@@ -1,38 +1,41 @@
-# 18 — Design Patterns, SOLID & Arsitektur Backend Nyata
+# 18 — Design Patterns, SOLID & Transactional Outbox (Workshop Lengkap)
 
-## 🧭 Peta Modul & Prasyarat
-- **Tingkat:** 🥇 Senior / Expert Backend
-- **Prasyarat:** Modul 02 (OOP), 05 (Map), 06 (Lambda), 16 (DI/Proxy)
-- **Estimasi Waktu:** 3–4 jam
-- **Puzzle Coding:** [BackendPatternPuzzle.java](../src/main/java/org/lamz/puzzles/m18_patterns/BackendPatternPuzzle.java) · **Test:** [BackendPatternPuzzleTest.java](../src/test/java/org/lamz/puzzles/m18_patterns/BackendPatternPuzzleTest.java)
-- **Target Terukur:** Bisa mempraktikkan 5 prinsip SOLID tanpa over-engineering, menghapus `if-else` raksasa lewat **Strategy + Registry**, menerapkan **Decorator/Builder**, dan memahami arsitektur **Transactional Outbox**.
+> **Catatan Cara Baca:** Pattern bukan hafalan 23 nama akademis. Di sini kita **membandingkan kode bermasalah ("sebelum") vs hasil refactor ("sesudah")** sehingga kamu langsung merasakan *kenapa* **Strategy**, **Decorator**, **Builder**, dan **Transactional Outbox** ada!
+>
+> **Puzzle Coding:** [BackendPatternPuzzle.java](../src/main/java/org/lamz/puzzles/m18_patterns/BackendPatternPuzzle.java) · **Test:** [BackendPatternPuzzleTest.java](../src/test/java/org/lamz/puzzles/m18_patterns/BackendPatternPuzzleTest.java)
 
 ---
 
-## 🟢 Level 1 — Pemula (SOLID Versi Kantor)
+## 1. Pattern 1: **Strategy + Registry** (Menghapus `if-else` Panjang!)
 
-| Huruf | Prinsip | Pertanyaan Saat PR Review |
-| :---: | :--- | :--- |
-| **S** | Single Responsibility | *"Apakah file ini punya lebih dari 1 alasan untuk diedit (mis. ubah format PDF sekaligus hitung pajak)?"* |
-| **O** | Open/Closed | *"Kalau besok ada payment method ke-7, harus edit `if-else` lama atau cukup tambah 1 class baru?"* |
-| **L** | Liskov Substitution | *"Apakah subclass melanggar janji interface induknya (mis. melempar `UnsupportedOperationException`)?"* |
-| **I** | Interface Segregation | *"Apakah class dipaksa meng-implement 5 method yang tidak pernah dipakainya?"* |
-| **D** | Dependency Inversion | *"Apakah Service bergantung pada interface `PaymentGateway` atau class konkret `MidtransClient`?"* |
-
----
-
-## 🟡 Level 2 — Menengah (Pattern Harian Spring Boot)
-
-### 1. Strategy + Registry (Eliminasi `if-else` Payment / Notifikasi / Ekspor)
+### Sebelum (Melanggar Open/Closed Principle!)
 ```java
-@Service
-public class PaymentDispatcher {
+public String pay(String method, BigDecimal amount) {
+    if ("QRIS".equals(method)) {
+        return qrisClient.charge(amount);
+    } else if ("VA".equals(method)) {
+        return vaClient.charge(amount);
+    } else if ("CC".equals(method)) { // setiap ada metode baru, edit file yang sama!
+        return ccClient.charge(amount);
+    }
+    throw new IllegalArgumentException("Metode tidak dikenal: " + method);
+}
+```
+
+### Sesudah (Strategy + `Map` Registry — Tambah Metode Tanpa Edit Dispatcher!)
+1. Buat kontrak interface `PaymentStrategy` (punya `code()` dan `charge(amount)`).
+2. Buat 1 class per metode (`QrisStrategy`, `VaStrategy`).
+3. Simpan semua strategy ke `Map<String, PaymentStrategy>` di constructor `PaymentDispatcher`:
+```java
+public static class PaymentDispatcher {
     private final Map<String, PaymentStrategy> strategies;
 
-    // Spring otomatis menyuntik seluruh @Component yang implements PaymentStrategy!
     public PaymentDispatcher(List<PaymentStrategy> list) {
-        this.strategies = list.stream()
-            .collect(Collectors.toUnmodifiableMap(PaymentStrategy::code, Function.identity()));
+        Map<String, PaymentStrategy> map = new HashMap<>();
+        for (PaymentStrategy s : list) {
+            map.put(s.code(), s);
+        }
+        this.strategies = Collections.unmodifiableMap(map); // tidak bisa diubah dari luar!
     }
 
     public String pay(String code, BigDecimal amount) {
@@ -44,50 +47,92 @@ public class PaymentDispatcher {
     }
 }
 ```
-### 2. Decorator (Retry / Logging / Caching Tanpa Ubah Kode Inti)
-### 3. Builder (Objek Banyak Field Opsional + Validasi Invariant)
-### 4. Template Method (`JdbcTemplate`, `TransactionTemplate`)
-### 5. Proxy / AOP (`@Transactional`, `@Cacheable`, `@Retryable`)
+> **Di Spring Boot:** karena constructor menerima `List<PaymentStrategy>`, Spring **secara otomatis mengumpulkan dan menyuntikkan SEMUA bean `@Component` yang meng-implement `PaymentStrategy`!**
 
 ---
 
-## 🔴 Level 3 — Lanjutan & Expert (Distributed Pattern: **Transactional Outbox**)
+## 2. Pattern 2: **Decorator** (Membungkus Perilaku Baru Tanpa Mengubah Kode Asli!)
 
-**Masalah Klasik Microservices (*Dual-Write Problem*):**
+Bayangkan `Supplier<T>` yang memanggil API eksternal dan kadang gagal sementara. Kita bungkus menjadi `Supplier<T>` baru yang punya kemampuan **retry**:
 ```java
-@Transactional
-public void payOrder(Order order) {
-    order.markPaid();
-    orderRepo.save(order);          // 1. Sukses masuk PostgreSQL
-    kafkaTemplate.send("paid", ...);// 2. Kafka down -> rollback? Atau DB gagal commit setelah Kafka terkirim!
+public static <T> Supplier<T> withRetry(int maxAttempts, Supplier<T> action) {
+    if (maxAttempts < 1) {
+        throw new IllegalArgumentException("maxAttempts harus >= 1: " + maxAttempts);
+    }
+    return () -> {
+        RuntimeException lastError = null;
+        for (int i = 0; i < maxAttempts; i++) {
+            try {
+                return action.get(); // jika berhasil, langsung return!
+            } catch (RuntimeException e) {
+                lastError = e;       // simpan error terakhir, lanjut percobaan berikutnya
+            }
+        }
+        throw lastError; // seluruh percobaan gagal!
+    };
 }
 ```
-Dua sistem berbeda (PostgreSQL & Kafka/RabbitMQ) **tidak bisa di-commit bersama** dengan transaksi lokal biasa!
-
-**Solusi Senior — Transactional Outbox Pattern:**
-1. Dalam **1 transaksi DB lokal**: simpan perubahan `orders` **DAN** sisipkan baris ke tabel **`outbox_events(id, aggregate_id, event_type, payload, status='PENDING')`**.
-2. Worker terpisah (`@Scheduled` atau **Debezium CDC**) membaca `outbox_events` yang `PENDING` → publish ke Kafka → tandai `SENT` (dengan consumer yang *idempotent*!).
-**Hasil:** Dijamin **at-least-once delivery**, nol event hilang, nol "ghost event" saat rollback!
-
-### Anti-Pattern: Over-Engineering (*Pattern Fever*)
-Jangan membuat `AbstractPaymentFactoryManagerProviderImpl` untuk fitur yang baru punya 1 implementasi! **Rule of Three:** baru abstraksikan setelah melihat duplikasi nyata ke-2 atau ke-3 kalinya.
+Inilah prinsip yang sama dengan `new BufferedReader(new FileReader(...))` dan `@Retryable` / `@Cacheable` di Spring!
 
 ---
 
-## 🧩 Tantangan Puzzle Bertingkat
+## 3. Pattern 3: **Builder** (Mencegah Telescoping Constructor & Validasi Terpusat!)
+
+### Sebelum (Sulit Dibaca — Angka Apa `2, 50, false`?)
+```java
+PageQuery q = new PageQuery(2, 50, "createdAt", false);
+```
+
+### Sesudah (Fluent Builder — Jelas & Tervalidasi!)
+```java
+PageQuery q = PageQuery.builder()
+    .page(2)
+    .size(50)
+    .sortBy("createdAt")
+    .ascending(false)
+    .build();
+```
+**Mekanismenya:** setiap setter (`page(int p)`, `size(int s)`, dst.) **memvalidasi nilai**, menyimpan ke field sementara di `Builder`, lalu **`return this;`** supaya pemanggilan bisa dirangkai dengan titik (`.`). Barulah `.build()` mengembalikan `new PageQuery(page, size, sortBy, ascending);` yang immutable!
+
+---
+
+## 4. 5 Prinsip SOLID (Pertanyaan Praktis Saat PR Review)
+- **S (Single Responsibility):** Apakah file ini mengurus 1 hal saja (bukan hitung pajak + render PDF + kirim email sekaligus)?
+- **O (Open/Closed):** Tambah fitur baru cukup tambah class baru, bukan edit `if-else` raksasa?
+- **L (Liskov Substitution):** Subclass tetap mematuhi kontrak induknya (tidak melempar `UnsupportedOperationException`)?
+- **I (Interface Segregation):** Interface tidak terlalu gemuk memaksa implement method kosong?
+- **D (Dependency Inversion):** Service bergantung pada `interface` (abstraksi), disuntik lewat constructor?
+
+---
+
+## 5. Distributed Pattern: **Transactional Outbox** (Anti *Dual-Write*!)
+Jangan menulis `orderRepo.save(order);` lalu `kafkaTemplate.send("order-paid", event);` dalam 1 method `@Transactional` — jika salah satu gagal, DB dan Kafka **tidak sinkron!**
+
+**Solusi 2 Langkah:**
+1. Dalam **1 transaksi DB lokal**: update tabel `orders` **DAN** insert baris baru ke `outbox_events(id, event_type, payload, status='PENDING')`.
+2. Worker terpisah membaca `outbox_events` berstatus `PENDING` → publish ke Kafka → ubah status ke `SENT` (dengan consumer idempotent!).
+
+---
+
+## 6. Puzzle Coding: [BackendPatternPuzzle.java](../src/main/java/org/lamz/puzzles/m18_patterns/BackendPatternPuzzle.java)
 Jalankan test: `.\gradlew.bat test --tests "org.lamz.puzzles.m18_patterns.BackendPatternPuzzleTest"`
 
 | Tingkat | Bagian | Hint |
 | :---: | :--- | :--- |
-| 🟢 | `PaymentDispatcher` | <details><summary>💡 Hint</summary><code>Collectors.toUnmodifiableMap(PaymentStrategy::code, Function.identity())</code> + lookup tanpa <code>if-else</code>.</details> |
-| 🟡 | `withRetry(int, Supplier<T>)` | <details><summary>💡 Hint</summary>Validasi <code>maxAttempts &gt;= 1</code>, kembalikan lambda yang mencoba ulang hingga sukses atau melempar exception terakhir.</details> |
-| 🟢 | `PageQuery.Builder` | <details><summary>💡 Hint</summary>Validasi <code>page &gt;= 0</code> &amp; <code>1 &lt;= size &lt;= 100</code>, kembalikan <code>this</code>, lalu <code>new PageQuery(...)</code> di <code>build()</code>.</details> |
+| 🟢 | `PaymentDispatcher` | <details><summary>💡 Hint</summary>Lihat implementasi lengkap di Bagian 1!</details> |
+| 🟡 | `withRetry` | <details><summary>💡 Hint</summary>Lihat implementasi lengkap di Bagian 2!</details> |
+| 🟢 | `PageQuery.Builder` | <details><summary>💡 Hint</summary>Validasi <code>page &gt;= 0</code> &amp; <code>size</code> di rentang <code>1..100</code>, simpan ke field, lalu <code>return this;</code>; di <code>build()</code> return <code>new PageQuery(page, size, sortBy, ascending);</code>.</details> |
+
+---
+
+## 7. Catatan Senior: Anti Over-Engineering (*Rule of Three*)
+Jangan membuat 5 lapis factory/interface untuk fitur yang baru punya 1 implementasi! Tunggu sampai duplikasi nyata muncul 2–3 kali, baru refactor ke pattern yang pas.
 
 ---
 
 ## 📏 Rubrik Penilaian Mandiri
-- **🥉 Bronze:** Paham 5 huruf SOLID dengan contoh backend nyata.
-- **🥈 Silver:** Semua test di `BackendPatternPuzzleTest` **hijau**!
-- **🥇 Gold:** Bisa menjelaskan *Dual-Write Problem*, pola *Transactional Outbox*, dan *Rule of Three* (anti over-engineering).
+- **🥉 Bronze:** Bisa menjelaskan 5 huruf SOLID dengan bahasa sendiri.
+- **🥈 Silver:** Semua test `BackendPatternPuzzleTest` **hijau**!
+- **🥇 Gold:** Bisa menjelaskan mekanisme Spring inject `List<PaymentStrategy>`, *Dual-Write Problem*, dan *Transactional Outbox*.
 
 Lanjut ke **[19-bridge-ke-spring-boot.md](19-bridge-ke-spring-boot.md)** →
