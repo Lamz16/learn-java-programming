@@ -1,96 +1,94 @@
-# 09 — Java IO & NIO (File, Stream, Resource Safety)
+# 09 — Java IO & NIO (File, Streaming & Keamanan Path)
 
-> **Puzzle Coding**: [IoNioPuzzle.java](../src/main/java/org/lamz/puzzles/m09_io_nio/IoNioPuzzle.java) · **Test**: [IoNioPuzzleTest.java](../src/test/java/org/lamz/puzzles/m09_io_nio/IoNioPuzzleTest.java)
-
-## 1. Tujuan & Relevansi Spring Boot
-Walaupun data utama backend ada di database, kamu pasti bertemu file I/O:
-- Upload/download file (gambar, PDF invoice, export/import CSV besar).
-- Membaca file konfigurasi atau template di classpath (`getResourceAsStream`).
-- Mencegah **File Descriptor Leak** (*"Too many open files"* di container Linux!) dan **OutOfMemoryError** saat memproses file ratusan MB.
+## 🧭 Peta Modul & Prasyarat
+- **Tingkat:** 🥈 Junior → Mid Backend
+- **Prasyarat:** Modul 02 (Exception) & Modul 07 (Stream)
+- **Estimasi Waktu:** 2–3 jam
+- **Puzzle Coding:** [IoNioPuzzle.java](../src/main/java/org/lamz/puzzles/m09_io_nio/IoNioPuzzle.java) · **Test:** [IoNioPuzzleTest.java](../src/test/java/org/lamz/puzzles/m09_io_nio/IoNioPuzzleTest.java)
+- **Target Terukur:** Bisa membaca/menulis file secara aman dengan `Path`/`Files` + `UTF-8` + `try-with-resources`, memproses CSV streaming, dan mencegah serangan *Path Traversal*.
 
 ---
 
-## 2. Konsep Inti
+## 🟢 Level 1 — Pemula (`Path`, `Files`, & `try-with-resources`)
 
-### A. Pakai `java.nio.file` (`Path` & `Files`), Bukan `java.io.File` Lama!
+Di Java modern, pakai **`java.nio.file.Path`** dan **`Files`** (bukan `java.io.File` lama):
 ```java
-Path file = Path.of("data", "report.csv");
+Path file = Path.of("data", "halo.txt");
 
-// File kecil (aman muat di memory)
-String content = Files.readString(file, StandardCharsets.UTF_8);
-Files.writeString(file, "id,name\n1,Budi\n", StandardCharsets.UTF_8);
+// Pastikan folder induknya ada dulu sebelum menulis!
+if (file.getParent() != null) {
+    Files.createDirectories(file.getParent());
+}
+Files.writeString(file, "Halo Java!", StandardCharsets.UTF_8);
 
-// File besar (streaming per baris — hemat memory & wajib try-with-resources!)
-try (Stream<String> lines = Files.lines(file, StandardCharsets.UTF_8)) {
-    long count = lines.skip(1).filter(l -> !l.isBlank()).count();
+// Membaca file kecil sekaligus
+String isi = Files.readString(file, StandardCharsets.UTF_8);
+```
+*(Selalu tulis `StandardCharsets.UTF_8` secara eksplisit agar tidak berubah-ubah antara laptop Windows dan server Linux!)*
+
+### Apa Itu `try-with-resources`?
+Setiap file/koneksi yang dibuka **harus ditutup**. Kalau lupa menutup, OS bisa kehabisan jatah file (*"Too many open files"*). Dengan `try (...)`, Java **otomatis menutupnya** walaupun terjadi error:
+```java
+// Membaca file besar per baris (hemat memory!)
+try (Stream<String> lines = Files.lines(csvPath, StandardCharsets.UTF_8)) {
+    return lines
+        .skip(1)                       // lewati header
+        .filter(l -> !l.isBlank())     // lewati baris kosong
+        .map(line -> line.split(","))  // pecah kolom CSV
+        .map(cols -> new CsvUser(cols[0].strip(), cols[1].strip(), cols[2].strip()))
+        .toList();
 }
 ```
 
-### B. `try-with-resources` (`AutoCloseable`)
-Setiap resource yang membuka file handle, socket, atau koneksi database **WAJIB** dibuka di dalam `try (...)`. JVM otomatis memanggil `close()` meski terjadi exception (bahkan menjaga *suppressed exceptions* agar error asli tidak tertelan!).
+---
 
-### C. Byte Stream vs Character Stream
-- **Byte (`InputStream` / `OutputStream`)**: untuk data biner (PDF, gambar, ZIP, HTTP body).
-- **Character (`Reader` / `Writer`)**: untuk teks — **SELALU** tentukan `StandardCharsets.UTF_8` secara eksplisit! Jangan bergantung pada default charset OS (Windows ≠ Linux!).
-- **Buffering**: Bungkus dengan `BufferedReader`/`BufferedInputStream` saat membaca bertahap agar tidak memanggil *syscall* OS setiap 1 byte.
+## 🟡 Level 2 — Menengah (Byte vs Char & Keamanan Upload)
 
-### D. Keamanan File (Path Traversal!)
-Saat menerima nama file dari request user (mis. `GET /files?name=../../etc/passwd`):
-```java
-Path baseDir = Path.of("/var/app/uploads").toRealPath();
-Path target = baseDir.resolve(userFileName).normalize();
-if (!target.startsWith(baseDir)) {
-    throw new SecurityException("Path traversal terdeteksi!");
-}
-```
-Ini adalah salah satu celah keamanan paling klasik di backend!
+- **Byte (`InputStream`/`OutputStream`):** data biner (gambar, PDF, ZIP). Untuk menyalin tanpa makan RAM besar: `input.transferTo(output)`.
+- **Char (`Reader`/`Writer`):** teks (CSV, JSON, log).
+- **Celah *Path Traversal*:** Jika endpoint menerima `filename = "../../etc/passwd"` dari user:
+  ```java
+  Path normalizedBase = baseDir.toAbsolutePath().normalize();
+  Path target = normalizedBase.resolve(userFileName).normalize();
+  if (!target.startsWith(normalizedBase)) {
+      throw new SecurityException("Path traversal terdeteksi!");
+  }
+  ```
 
 ---
 
-## 3. Jebakan Umum (Production Gotchas)
+## 🔴 Level 3 — Lanjutan & Expert (Jebakan Produksi)
 
-1. **`Files.lines()` / `Files.list()` tidak ditutup**: Kedua method ini mengembalikan `Stream` yang memegang **file descriptor OS**! Wajib di dalam `try-with-resources`.
-2. **`Files.readAllBytes()` pada file upload 500 MB**: 4 user upload bersamaan = 2 GB Heap habis → server OOM killed! Gunakan streaming (`inputStream.transferTo(outputStream)`).
-3. **Hardcode separator `\\` atau `/`**: Selalu pakai `Path.of(...)` / `base.resolve(...)` agar jalan mulus di Windows dev maupun Linux Docker prod.
-4. **Melupakan Java Serialization (`ObjectInputStream`)**: Hindari Java native serialization karena lambat, rapuh saat class berubah, dan rawan kerentanan *deserialization RCE*! Gunakan **JSON (Jackson)** atau Protobuf untuk pertukaran data.
-
----
-
-## 4. Puzzle Pemahaman
-
-### Puzzle 9.1 — Siapa yang Berbahaya di `Files.lines()`?
-```java
-// Apa bug di kode ini jika dipanggil 10.000 kali per jam di server Linux?
-public long countLines(Path path) throws IOException {
-    return Files.lines(path).count();
-}
-```
-<details>
-<summary>Lihat Kunci & Pembahasan</summary>
-
-**File Descriptor Leak!** `Files.lines()` mengembalikan `Stream<String>` yang membuka handle file OS dan tidak otomatis tertutup setelah `count()` selesai. Solusi: bungkus dengan `try (Stream<String> s = Files.lines(path, StandardCharsets.UTF_8)) { return s.count(); }`.
-</details>
-
-### Puzzle 9.2 — Jebakan Path Traversal
-Jika `baseDir = Path.of("/uploads")` dan user mengirim `filename = "../secret.env"`, apa hasil `baseDir.resolve(filename).normalize()`?
-<details>
-<summary>Lihat Kunci & Pembahasan</summary>
-
-Hasilnya `/secret.env` — keluar dari `/uploads`! Selalu cek `if (!target.startsWith(baseDir))` (setelah `normalize()`) sebelum membaca atau menulis file dari input user.
-</details>
-
-### Puzzle 9.3 — Tantangan Coding (TDD)
-Buka [IoNioPuzzle.java](../src/main/java/org/lamz/puzzles/m09_io_nio/IoNioPuzzle.java) — latihan membaca/parsing CSV streaming secara aman, menulis file UTF-8, dan mengamankan *path traversal*!
-```powershell
-.\gradlew.bat test --tests "org.lamz.puzzles.m09_io_nio.IoNioPuzzleTest"
-```
+1. **`Files.lines()` tanpa `try-with-resources`:** Membuka file descriptor OS yang tidak pernah tertutup setelah `count()`/`toList()` selesai → crash *"Too many open files"* di Linux!
+2. **`Files.readAllBytes()` pada upload ratusan MB:** Beberapa user upload bersamaan → OutOfMemoryError (OOM Killed di Kubernetes!). Wajib streaming!
+3. **Hindari Java Native Serialization (`ObjectInputStream`):** Lambat, rapuh saat class berubah, dan berisiko celah keamanan RCE. Pakai **JSON (Jackson)** atau Protobuf!
 
 ---
 
-## 5. Checklist Sebelum Lanjut
-- [ ] Saya selalu memakai `Path`/`Files` + `StandardCharsets.UTF_8` + `try-with-resources`.
-- [ ] Saya tahu cara mencegah *File Descriptor Leak*, *OOM* pada file besar, dan *Path Traversal*.
-- [ ] Saya paham kenapa `Files.lines()` wajib ditutup eksplisit.
-- [ ] Semua test di `IoNioPuzzleTest` lulus 100%.
+## 🧩 Tantangan Puzzle Bertingkat
+
+### A. Puzzle Teori
+#### 🟡 Puzzle 9.1 — Bug Tersembunyi di `Files.lines()`
+`public long countLines(Path p) throws IOException { return Files.lines(p).count(); }` — apa risikonya di server?
+<details><summary>✅ Kunci & Pembahasan</summary><strong>File Descriptor Leak!</strong> Wajib dibungkus <code>try (Stream&lt;String&gt; lines = Files.lines(p, StandardCharsets.UTF_8)) { return lines.count(); }</code>.</details>
+
+---
+
+### B. Puzzle Coding (TDD di [IoNioPuzzle.java](../src/main/java/org/lamz/puzzles/m09_io_nio/IoNioPuzzle.java))
+
+Jalankan test: `.\gradlew.bat test --tests "org.lamz.puzzles.m09_io_nio.IoNioPuzzleTest"`
+
+| Tingkat | Method | Hint |
+| :---: | :--- | :--- |
+| 🟡 | `resolveSafePath(Path, String)` | <details><summary>💡 Hint</summary><code>base = baseDir.toAbsolutePath().normalize()</code>, <code>target = base.resolve(userFileName).normalize()</code>. Jika <code>!target.startsWith(base)</code> lempar <code>SecurityException</code>.</details> |
+| 🟢 | `readUsersCsv(Path)` | <details><summary>💡 Hint</summary>Lihat contoh lengkap <code>try (Stream&lt;String&gt; lines = Files.lines(...))</code> di Level 1 di atas!</details> |
+| 🟢 | `writeUtf8CreatingParents(Path, String)` | <details><summary>💡 Hint</summary>Cek <code>if (targetPath.getParent() != null) Files.createDirectories(targetPath.getParent());</code> lalu <code>Files.writeString(targetPath, content, StandardCharsets.UTF_8);</code>.</details> |
+
+---
+
+## 📏 Rubrik Penilaian Mandiri
+- **🥉 Bronze:** Bisa membaca/menulis file teks UTF-8 dengan `Files` dan membuat parent directory otomatis.
+- **🥈 Silver:** Semua test di `IoNioPuzzleTest` **hijau** termasuk proteksi *Path Traversal*.
+- **🥇 Gold:** Paham bahaya *file descriptor leak*, OOM saat file besar, dan kenapa native Java serialization dihindari.
 
 Lanjut ke **[10-java-modern-records-sealed.md](10-java-modern-records-sealed.md)** →
