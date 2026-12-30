@@ -1,117 +1,102 @@
-# 14 — Java Database (JDBC, Connection Pool & Transaksi)
+# 14 — Java Database (JDBC, Connection Pool & Transaksi ACID)
 
-> **Puzzle Coding**: [MiniConnectionAndTxPuzzle.java](../src/main/java/org/lamz/puzzles/m14_database/MiniConnectionAndTxPuzzle.java) · **Test**: [MiniConnectionAndTxPuzzleTest.java](../src/test/java/org/lamz/puzzles/m14_database/MiniConnectionAndTxPuzzleTest.java)
-
-## 1. Tujuan & Relevansi Spring Boot
-**Spring Data JPA & Hibernate hanyalah lapisan di atas JDBC!** Saat aplikasi mengalami:
-- `HikariPool-1 - Connection is not available, request timed out after 30000ms`
-- Data saldo dobel / hilang karena transaksi tidak atomic
-- Celah SQL Injection
-- Deadlock di tabel `orders` / `wallets`
-
-Engineer yang paham JDBC, Connection Pool, dan Transaction Isolation akan menyelamatkan sistem dalam hitungan menit!
+## 🧭 Peta Modul & Prasyarat
+- **Tingkat:** 🥇 Mid → Senior Backend
+- **Prasyarat:** Modul 02 (Exception), Modul 03 (`BigDecimal`, `Optional`) & Modul 09 (`try-with-resources`)
+- **Estimasi Waktu:** 4–5 jam
+- **Puzzle Coding:** [MiniConnectionAndTxPuzzle.java](../src/main/java/org/lamz/puzzles/m14_database/MiniConnectionAndTxPuzzle.java) · **Test:** [MiniConnectionAndTxPuzzleTest.java](../src/test/java/org/lamz/puzzles/m14_database/MiniConnectionAndTxPuzzleTest.java)
+- **Target Terukur:** Paham cara JDBC berbicara dengan database, bahaya SQL Injection, kenapa HikariCP (connection pool) tidak menutup TCP saat `close()`, dan bagaimana transaksi mencegah data saldo rusak (*rollback* otomatis saat gagal).
 
 ---
 
-## 2. Alur Eksekusi JDBC & HikariCP
+## 🟢 Level 1 — Pemula (Analogi Restoran & JDBC Dasar)
 
-```mermaid
-flowchart LR
-    S["Service Layer<br/>(@Transactional)"] --> D["DataSource (HikariCP Pool)<br/>maxPoolSize = 10..20"]
-    D --> C["Connection (Dipinjam sementara!)"]
-    C --> P["PreparedStatement<br/>(? placeholder - anti SQLi)"]
-    P --> R["ResultSet"]
-    R --> Close["try-with-resources close()<br/>(Kembalikan ke pool, BUKAN putus TCP!)"]
-```
+- **JDBC (`java.sql.*`):** Standar kabel penghubung dari kode Java ke database apa pun (PostgreSQL, MySQL, Oracle). **Spring Data JPA/Hibernate berjalan di atas JDBC!**
+- **Connection Pool (HikariCP):** Membuka koneksi TCP + login ke database itu lambat (~20–100 ms). Jadi daripada membuat koneksi baru untuk setiap request, HikariCP menyiapkan "kolam" (mis. 10 koneksi siap pakai). Saat kode memanggil `conn.close()`, koneksi itu **hanya dikembalikan ke kolam** untuk dipinjam request berikutnya!
 
-### A. WAJIB `PreparedStatement` (Anti SQL Injection!)
+### WAJIB `PreparedStatement` (Anti SQL Injection!)
 ```java
-// BAHAYA BESAR: SQL Injection!
+// ❌ BAHAYA BESAR: SQL Injection!
 String badSql = "SELECT * FROM users WHERE email = '" + email + "'";
 
-// BENAR: Parameterized query (query plan juga di-cache DB!)
-String sql = "SELECT id, email, balance FROM users WHERE email = ?";
+// ✅ BENAR: tanda tanya (?) membuat input selalu diperlakukan sebagai DATA, bukan perintah SQL!
+String sql = "SELECT id, email FROM users WHERE email = ?";
 try (Connection conn = dataSource.getConnection();
      PreparedStatement ps = conn.prepareStatement(sql)) {
-    ps.setString(1, email);
+    ps.setString(1, email); // parameter ke-1 (index JDBC mulai dari 1, bukan 0!)
     try (ResultSet rs = ps.executeQuery()) {
         if (rs.next()) {
-            return Optional.of(mapUser(rs));
+            return Optional.of(rs.getString("email"));
         }
         return Optional.empty();
     }
 }
 ```
 
-### B. Connection Pool (HikariCP — Default Spring Boot)
-- Membuka koneksi TCP + TLS + auth ke PostgreSQL itu **mahal** (~20–100 ms!).
-- `HikariCP` menjaga kumpulan koneksi yang sudah siap pakai. Saat `conn.close()` dipanggil, koneksi **dikembalikan ke pool**, bukan ditutup!
-- **JANGAN** menaruh panggilan HTTP ke pihak ketiga (Midtrans, WhatsApp API, S3) di dalam `@Transactional` / saat memegang koneksi DB! Jika API pihak ketiga timeout 10 detik, **semua koneksi di pool habis** dan seluruh aplikasi ikut down!
+---
 
-### C. Transaksi ACID & Pola Transfer Aman
+## 🟡 Level 2 — Menengah (Transaksi ACID & Pola Transfer)
+
+Bayangkan **transfer Rp30.000 dari A ke B**:
+1. Kurangi saldo A (`-30.000`)
+2. Tambah saldo B (`+30.000`)
+
+Kalau langkah ke-2 error (misal DB timeout), **uang A tidak boleh hilang!** Kedua langkah harus dibungkus **1 transaksi atomic** (*all or nothing*):
 ```java
-conn.setAutoCommit(false);
+conn.setAutoCommit(false); // mulai transaksi manual
 try {
-    // 1. Debet pengirim (atomic guard di SQL: WHERE id = ? AND balance >= ?)
-    // 2. Kredit penerima
-    conn.commit();
+    debit(conn, fromId, amount);
+    credit(conn, toId, amount);
+    conn.commit();         // simpan kedua perubahan sekaligus!
 } catch (Exception e) {
-    conn.rollback();
+    conn.rollback();       // batalkan langkah 1 jika langkah 2 gagal!
     throw e;
 } finally {
-    conn.setAutoCommit(true); // penting sebelum kembali ke pool!
+    conn.setAutoCommit(true); // kembalikan ke kondisi normal sebelum masuk pool
 }
 ```
-
-### D. Repository Pattern & Bridge ke Spring
-- Pisahkan SQL dari Service dengan interface `UserRepository` (diimplementasikan `JdbcUserRepository` atau Spring Data `JpaRepository`).
-- Saat memanggil `saveAll` untuk ribuan baris, gunakan **Batch Processing** (`ps.addBatch()` + `ps.executeBatch()`).
-- Untuk mencegah **race condition saldo/stok** antar 2 request bersamaan:
-  1. **Atomic Conditional Update**: `UPDATE wallets SET balance = balance - ? WHERE id = ? AND balance >= ?` lalu cek `rowsUpdated == 1`.
-  2. **Optimistic Locking**: kolom `version` (`@Version` di JPA).
-  3. **Pessimistic Locking**: `SELECT ... FOR UPDATE` (hati-hati deadlock — selalu kunci ID dengan urutan konsisten!).
+*(Di Spring Boot, ini yang dilakukan `@Transactional` secara otomatis — dibahas mekanisme proxy-nya di Modul 16!)*
 
 ---
 
-## 3. Jebakan Umum (Production Gotchas)
+## 🔴 Level 3 — Lanjutan & Expert (Insiden Produksi & Concurrency DB)
 
-1. **Lupa menutup `ResultSet`/`Statement`/`Connection`**: HikariCP connection leak! Setelah 10 request (default `maximumPoolSize=10`), aplikasi *freeze* total!
-2. **Menangkap exception di dalam `@Transactional` tanpa rethrow**: Spring tidak melihat exception → transaksi tetap di-**COMMIT** meski separuh data gagal!
-3. **Self-invocation `@Transactional` di Spring**: `this.methodB()` tidak melewati Proxy Spring sehingga `@Transactional` di `methodB()` diabaikan begitu saja! (Dibahas lebih dalam di Modul 16).
-4. **Salah memakai `SELECT` lalu `UPDATE` tanpa lock (Lost Update)**: Dua request membaca saldo `100.000` bersamaan, keduanya mengurangi `80.000`, dan saldo akhir tertulis `20.000` padahal seharusnya satu gagal!
-
----
-
-## 4. Puzzle Pemahaman
-
-### Puzzle 14.1 — Celah SQL Injection
-Jika ada kode `"SELECT * FROM users WHERE username = '" + input + "' AND password = '" + pwd + "'"`, input apa yang bisa dimasukkan hacker ke `username` agar login tanpa tahu password?
-<details>
-<summary>Lihat Kunci & Pembahasan</summary>
-
-Misalnya `admin' --` (atau `' OR '1'='1' --`). Query berubah menjadi `SELECT * FROM users WHERE username = 'admin' --' AND password = ...` sehingga seluruh pengecekan password berubah menjadi komentar SQL! Solusi mutlak: **selalu** gunakan `PreparedStatement` dengan placeholder `?`.
-</details>
-
-### Puzzle 14.2 — Misteri Connection Pool Habis
-Aplikasi Spring Boot punya `hikari.maximum-pool-size=10`. Endpoint `POST /checkout` memakai `@Transactional` dan di tengah methodnya memanggil REST API kurir yang lambat (rata-rata 5 detik). Saat ada 15 user checkout bersamaan, apa yang terjadi pada endpoint ringan `GET /health` atau `GET /products`?
-<details>
-<summary>Lihat Kunci & Pembahasan</summary>
-
-Seluruh 10 koneksi DB sedang *dikunci* menunggu HTTP kurir selama 5 detik! Request ke-11 dst (termasuk `GET /products` yang sebenarnya cuma butuh 2 ms!) harus mengantre sampai timeout 30 detik lalu gagal dengan `Connection is not available`! **Solusi**: Keluarkan panggilan HTTP ke luar batas `@Transactional`!
-</details>
-
-### Puzzle 14.3 — Tantangan Coding (TDD)
-Buka [MiniConnectionAndTxPuzzle.java](../src/main/java/org/lamz/puzzles/m14_database/MiniConnectionAndTxPuzzle.java) — kamu akan membangun simulasi **mini Connection Pool** (`borrow`/`release` dengan batas max & leak prevention) dan **atomic Transaction Transfer** (rollback otomatis saat gagal di tengah jalan)!
-```powershell
-.\gradlew.bat test --tests "org.lamz.puzzles.m14_database.MiniConnectionAndTxPuzzleTest"
-```
+1. **`HikariPool-1 - Connection is not available`:** Biasanya karena (a) **connection leak** lupa `try-with-resources`, atau (b) **panggilan HTTP eksternal (Midtrans/kurir/S3) ditaruh di dalam `@Transactional`!** 10 request lambat = seluruh 10 koneksi pool dikunci = **endpoint ringan lain ikut down!**
+2. **Menangkap exception di dalam `@Transactional` tanpa rethrow:** Spring tidak tahu ada error → transaksi tetap di-**COMMIT** separuh jalan!
+3. **Lost Update (Race Condition Saldo/Stok):** Jangan `SELECT balance` → hitung di Java → `UPDATE balance = nilaiBaru` tanpa proteksi! Gunakan:
+   - **Atomic Conditional SQL:** `UPDATE wallets SET balance = balance - ? WHERE id = ? AND balance >= ?` lalu cek `rowsUpdated == 1`.
+   - **Optimistic Locking:** kolom `version` (`@Version` di JPA).
+   - **Pessimistic Locking:** `SELECT ... FOR UPDATE` (kunci ID dengan urutan konsisten agar bebas deadlock).
 
 ---
 
-## 5. Checklist Sebelum Lanjut
-- [ ] Saya paham beda `Statement` vs `PreparedStatement` dan kenapa HikariCP tidak menutup TCP saat `close()`.
-- [ ] Saya tahu kenapa external HTTP call haram diletakkan di dalam transaksi DB.
-- [ ] Saya paham cara mencegah *Lost Update* pada saldo/stok (atomic SQL update / optimistic / pessimistic lock).
-- [ ] Semua test di `MiniConnectionAndTxPuzzleTest` lulus 100%.
+## 🧩 Tantangan Puzzle Bertingkat
+
+### A. Puzzle Teori
+#### 🟢 Puzzle 14.1 — Celah SQL Injection
+Jika ada `"SELECT * FROM users WHERE user = '" + u + "' AND pass = '" + p + "'"`, apa input `u` agar login lolos tanpa password?
+<details><summary>✅ Kunci & Pembahasan</summary><code>admin' --</code> (bagian pengecekan password setelah <code>--</code> menjadi komentar SQL!). Solusi mutlak: selalu pakai <code>PreparedStatement</code>.</details>
+
+#### 🔴 Puzzle 14.2 — Kenapa `GET /products` Ikut Timeout?
+`hikari.maximum-pool-size=10`. Endpoint `POST /checkout` memakai `@Transactional` dan memanggil API kurir yang lambat (5 detik). Saat 15 user checkout bersamaan, apa yang terjadi pada `GET /products`?
+<details><summary>✅ Kunci & Pembahasan</summary>Semua 10 koneksi DB sedang tertahan menunggu API kurir! Request lain (termasuk <code>GET /products</code>) mengantre sampai timeout 30 detik. <strong>Keluarkan HTTP call dari batas transaksi!</strong></details>
+
+---
+
+### B. Puzzle Coding (TDD di [MiniConnectionAndTxPuzzle.java](../src/main/java/org/lamz/puzzles/m14_database/MiniConnectionAndTxPuzzle.java))
+
+Jalankan test: `.\gradlew.bat test --tests "org.lamz.puzzles.m14_database.MiniConnectionAndTxPuzzleTest"`
+
+| Tingkat | Bagian | Hint |
+| :---: | :--- | :--- |
+| 🟢 | `MiniConnectionPool.borrow()` & `release()` | <details><summary>💡 Hint</summary>Di <code>borrow()</code>: jika <code>activeCount &gt;= maxPoolSize</code> lempar <code>IllegalStateException</code>; selain itu <code>activeCount++</code> dan kembalikan <code>new PooledConnection(this)</code>. Di <code>release()</code>: jika <code>activeCount &gt; 0</code> lakukan <code>activeCount--</code>.</details> |
+| 🟡 | `transferAtomic(...)` | <details><summary>💡 Hint</summary>1. Validasi <code>fromId</code>/<code>toId</code> ada di <code>ledger</code> &amp; <code>amount &gt; 0</code>.<br/>2. Simpan <code>oldFrom = ledger.get(fromId)</code>; jika <code>oldFrom.compareTo(amount) &lt; 0</code> lempar <code>IllegalStateException</code>.<br/>3. Kurangi saldo pengirim di <code>ledger</code>.<br/>4. Di dalam <code>try { afterDebitHook.run(); ledger.put(toId, ledger.get(toId).add(amount)); } catch (RuntimeException e) { ledger.put(fromId, oldFrom); throw e; }</code>!</details> |
+
+---
+
+## 📏 Rubrik Penilaian Mandiri
+- **🥉 Bronze:** Paham `PreparedStatement` (index mulai dari 1), anti SQL Injection, dan fungsi connection pool.
+- **🥈 Silver:** Semua test di `MiniConnectionAndTxPuzzleTest` **hijau**.
+- **🥇 Gold:** Bisa mendiagnosis *HikariCP exhaustion*, *Lost Update*, dan bahaya HTTP call di dalam `@Transactional`.
 
 Lanjut ke **[15-java-thread-dan-concurrency.md](15-java-thread-dan-concurrency.md)** →
