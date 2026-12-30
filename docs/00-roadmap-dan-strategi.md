@@ -1,85 +1,93 @@
-# 00 — Roadmap Lengkap & Strategi Menggantikan Senior Backend
+# 00 — Roadmap, Tangga Kompetensi & Strategi Menuju Senior Backend
 
-## 1. Visualisasi Alur Belajar (Dependency Graph)
+Dokumen ini adalah **kompas utama** seluruh repository. Sebelum mulai membaca Modul 01, luangkan 5 menit di sini agar kamu tahu **posisi kamu sekarang**, **harus lulus kriteria apa di tiap tahap**, dan **bagaimana cara tidak cepat menyerah**.
+
+---
+
+## 1. Visualisasi Tangga Belajar (4 Tingkat Kompetensi)
 
 ```mermaid
 flowchart TD
-    F1["Fase 1: Fondasi Inti<br/>01 Dasar → 02 OOP → 03 Standard Classes"]
-    F2["Fase 2: Data & Functional<br/>04 Generics → 05 Collection → 06 Lambda → 07 Stream"]
-    F2B["Fase 2B: Utility Modern<br/>08 Date/Time → 09 IO/NIO → 10 Record & Sealed Class"]
-    F3["Fase 3: Tooling & Quality<br/>11 Maven/Gradle → 12 Unit Test → 13 Logging & i18n"]
-    F4["Fase 4: Jantung Backend<br/>14 Database/JDBC → 15 Thread/Virtual Thread<br/>16 Reflection & Annotation → 17 Validation & HTTP"]
-    F5["Fase 5: Mindset Senior<br/>18 Design Pattern & SOLID → 19 Bridge ke Spring Boot"]
+    T0["🥉 Tingkat 0 — Pemula (Modul 01–03)<br/>Sintaks Java, OOP Dasar, Tipe Data Aman, Null Safety"]
+    T1["🥈 Tingkat 1 — Junior Backend (Modul 04–10)<br/>Generics, Collection, Lambda, Stream, Date/Time, IO, Record & Sealed"]
+    T2["⚙️ Tingkat 2 — Engineering Readiness (Modul 11–13)<br/>Maven/Gradle, Unit Test (JUnit/Mockito), Logging SLF4J & i18n"]
+    T3["🥇 Tingkat 3 — Mid → Senior / Expert (Modul 14–19)<br/>JDBC & Transaksi, Concurrency/Virtual Thread, Reflection/DI Proxy,<br/>Validation/HTTP, Design Patterns & Spring Boot Handover"]
 
-    F1 --> F2
-    F2 --> F2B
-    F2B --> F3
-    F3 --> F4
-    F4 --> F5
+    T0 --> T1 --> T2 --> T3
 ```
 
 ---
 
-## 2. Estimasi Timeline Belajar Realistis (10–12 Minggu)
+## 2. Dua Putaran Belajar (Metode Spiral — Rahasia Anti-Stuck!)
 
-Asumsi: **1,5 – 2 jam per hari** (fokus baca + langsung ngoding puzzle, bukan cuma nonton video!).
+Jangan memaksa diri langsung menguasai bagian 🔴 **Level 3 (Expert)** di setiap modul pada percobaan pertama. Gunakan **2 putaran**:
 
-| Minggu | Fase & Modul | Target Akhir Minggu |
+- **Putaran 1 (Kecepatan & Pemahaman Utuh — Target 🥉 Bronze + 🥈 Silver):**
+  - Baca semua bagian 🟢 **Level 1** & 🟡 **Level 2**, pahami contoh kodenya, dan selesaikan puzzle dasar sampai test hijau.
+  - Sekilas baca bagian 🔴 **Level 3** cukup untuk "tahu bahwa jebakan itu ada".
+- **Putaran 2 (Kedalaman Senior — Target 🥇 Gold):**
+  - Setelah masuk codebase Spring Boot kantor dan mulai menemukan bug nyata, kembali ke bagian 🔴 **Level 3** di modul terkait (misalnya saat ketemu masalah *HikariCP pool habis* → buka Modul 14 Level 3; saat ketemu *@Transactional tidak rollback* → buka Modul 02 + 14 + 16 Level 3!).
+
+---
+
+## 3. Definisi Terukur: Kapan Kamu Boleh Lanjut Modul?
+
+| Status | Arti Praktis | Kriteria |
 | :---: | :--- | :--- |
-| **1** | 01 Java Dasar, 02 Java OOP | Paham stack/heap, pass-by-value, encapsulation, polymorphism, interface vs abstract class |
-| **2** | 03 Standard Classes, 04 Generics | Paham `String` immutability, `BigDecimal`, `equals`/`hashCode`, invariant/covariant/contravariant generics |
-| **3** | 05 Collection, 06 Lambda | Bisa pilih `List`/`Set`/`Map` dengan tepat (kompleksitas Big-O), mahir `Predicate`/`Function`/`Consumer`/`Supplier` |
-| **4** | 07 Stream, 08 Date & Time | Mahir pipeline data declarative (`map`, `filter`, `flatMap`, `groupingBy`), anti-bug timezone (`Instant` vs `LocalDateTime`) |
-| **5** | 09 IO/NIO, 10 Record & Sealed Class | Aman resource management (`try-with-resources`), mahir DTO pakai `record`, state modeling pakai `sealed interface` |
-| **6** | 11 Maven/Gradle, 12 Unit Test, 13 Logging & i18n | Paham dependency lifecycle, bisa tulis unit test rapi dengan pola AAA + Mockito, paham SLF4J/Logback & MDC |
-| **7** | 14 Database (JDBC, Pool & Transaksi) | Paham `PreparedStatement`, HikariCP, ACID, isolation level, kenapa `try/catch` bisa merusak rollback |
-| **8** | 15 Thread, Concurrency & Virtual Threads | Paham race condition, deadlock, `CompletableFuture`, `ThreadPoolExecutor`, Virtual Thread Java 21 |
-| **9** | 16 Reflection & Annotation, 17 Validation & HTTP | **Bisa bikin Mini DI Container sendiri!** Paham gimana Spring `@Autowired`, `@RestController`, `@Valid` bekerja |
-| **10** | 18 Design Pattern & SOLID, 19 Bridge Spring Boot | Bisa membaca codebase Spring Boot senior tanpa kebingungan, siap ambil alih fitur & bugfixing |
+| **🥉 Bronze** | **Paham Konsep Dasar** | Bisa membaca contoh kode di Level 1 tanpa bingung & menjawab minimal 1 puzzle teori |
+| **🥈 Silver** | **Siap Pakai di Kerja** | Semua test puzzle coding di modul itu **hijau** + bisa menjelaskan ulang konsep utamanya dalam 3 kalimat tanpa lihat catatan |
+| **🥇 Gold** | **Mindset Senior / Expert** | Mengerti trade-off, edge cases, performa/Big-O, & jebakan produksi di Level 3 serta kaitannya dengan Spring Boot |
+
+> **Syarat lanjut ke modul berikutnya:** cukup capai **🥈 Silver** (atau minimal **🥉 Bronze** jika ingin lanjut cepat lalu balik lagi di akhir pekan).
 
 ---
 
-## 3. Kenapa Modul Ini Penting untuk Spring Boot?
+## 4. Jadwal Belajar Realistis (12 Minggu, 1,5 Jam/Hari)
 
-Banyak junior langsung belajar Spring Boot tanpa menguasai fondasi Java. Akibatnya mereka hanya "hafal anotasi" tapi panik saat muncul error produksi. Ini pemetaannya:
+| Minggu | Target Modul | Bukti Pencapaian Terukur (Milestone) |
+| :---: | :--- | :--- |
+| **1** | 01 Java Dasar | Bisa menulis `switch`, loop, array/varargs, `Objects.equals`, `Math.addExact` + `DasarPuzzleTest` hijau |
+| **2** | 02 Java OOP | Bisa membuat class ter-encapsulasi, `interface` polymorphism, custom exception, dan `equals`/`hashCode` benar |
+| **3** | 03 Standard Classes | Aman pakai `BigDecimal` untuk uang, `Optional.orElseGet`, `StringBuilder`, dan masking log |
+| **4** | 04 Generics, 05 Collection | Paham PECS (`? extends`/`? super`), pilih `List`/`Set`/`Map` sesuai Big-O, bikin LRU Cache sendiri |
+| **5** | 06 Lambda, 07 Stream | Bisa membuat pipeline `filter`/`map`/`flatMap`/`groupingBy` tanpa loop bersarang rumit |
+| **6** | 08 Date/Time, 09 IO/NIO | Bisa konversi WIB ↔ UTC, pakai `Clock` di test, baca CSV streaming aman & cegah *Path Traversal* |
+| **7** | 10 Record & Sealed Class | Mampu memodelkan DTO pakai `record` dan state bisnis pakai `sealed interface` + `switch` exhaustive |
+| **8** | 11 Maven/Gradle, 12 Unit Test, 13 Logging | Paham lifecycle build & dependency tree, menulis unit test pola AAA, menemukan 3 bug `OrderPriceCalculator`, paham MDC |
+| **9** | 14 Database (JDBC & Tx) | Memahami `PreparedStatement`, HikariCP, rollback transaksi, dan pencegahan *lost update* |
+| **10** | 15 Thread & Virtual Thread | Paham race condition, deadlock, `ReentrantLock` ordering, `CompletableFuture`, dan Virtual Thread Java 21 |
+| **11** | 16 Reflection & Proxy, 17 Validation & HTTP | **Berhasil membuat Mini Spring DI Container & Mini `@Valid` Validator sendiri!** |
+| **12** | 18 Design Patterns & SOLID, 19 Bridge Spring Boot | Mampu refactor `if-else` ke Strategy Pattern & menyelesaikan checklist handover bersama senior |
 
-| Materi Java (PZN) | "Sihir" Spring Boot di Baliknya |
+---
+
+## 5. Peta Lengkap: Materi Java → "Sihir" Spring Boot
+
+| Modul Java | Muncul di Spring Boot Sebagai... |
 | :--- | :--- |
-| **OOP & Interface** | Controller → Service → Repository decoupling & Dependency Inversion |
-| **Generics** | `JpaRepository<User, Long>`, `ResponseEntity<T>`, `Page<T>`, `Optional<T>` |
-| **Collection & `hashCode`/`equals`** | Entity Hibernate di `Set`/`Map`, caching, pencegahan bug duplicate/lazy loading |
-| **Lambda & Stream** | Transformasi Entity → DTO, aggregasi data di memory, reactive/functional API |
-| **Date & Time** | Audit timestamp (`createdAt`), scheduling, konsistensi UTC di database vs API |
-| **Record & Sealed Class** | Request/Response DTO bersih & immutable, modeling hasil transaksi (`Success` / `Failed`) |
-| **Maven & Gradle** | `pom.xml` / `build.gradle.kts`, starter dependencies, version conflict, multi-module |
-| **Unit Test & Mockito** | `@ExtendWith(MockitoExtension.class)`, `@WebMvcTest`, `@DataJpaTest`, `@SpringBootTest` |
-| **Logging (SLF4J + Logback)** | Structured logging, trace ID/MDC di microservices, log level per environment |
-| **JDBC & Transaction** | `@Transactional`, HikariCP connection pool exhaustion, SQL injection prevention |
-| **Thread & Concurrency** | Tomcat request thread pool, `@Async`, `@Scheduled`, race condition di saldo/stok |
-| **Reflection & Annotation** | **Seluruh inti Spring!** Component scan, DI (`@Autowired`), AOP (`@Transactional`), Jackson |
-| **Validation & Servlet/HTTP** | `@Valid` / `@NotBlank`, Filter & Interceptor, `DispatcherServlet`, REST client (`RestClient`/`WebClient`) |
-| **Design Pattern & SOLID** | Strategy payment gateway, Builder DTO/response, Factory parser, Proxy pattern (AOP) |
+| 01 Dasar & 02 OOP | Service logic, encapsulation domain, `@RestControllerAdvice` (`RuntimeException`) |
+| 03 Standard Classes | `BigDecimal` nominal transaksi, `Optional` dari `findById`, `UUID` request ID |
+| 04 Generics | `JpaRepository<Entity, ID>`, `ResponseEntity<T>`, `Page<T>` |
+| 05 Collection | Cache in-memory, `Set`/`Map` di Hibernate Entity, dedup data |
+| 06 Lambda & 07 Stream | Security DSL, `TransactionTemplate`, mapping Entity → DTO |
+| 08 Date/Time & 09 IO | Audit `createdAt` (UTC), scheduler, export/import CSV, file upload aman |
+| 10 Record & Sealed | DTO Request/Response immutable, modeling hasil transaksi/payment |
+| 11 Maven/Gradle | `pom.xml`/`build.gradle.kts`, starter dependencies, debug version conflict |
+| 12 Unit Test | JUnit, Mockito, `@WebMvcTest`, `@DataJpaTest`, Testcontainers |
+| 13 Logging & i18n | SLF4J/Logback, `traceId` di MDC, `MessageSource` (`Accept-Language`) |
+| 14 Database / JDBC | `@Transactional`, HikariCP connection pool, anti SQL injection, locking |
+| 15 Thread / Concurrency | Tomcat multithread request handling, `@Async`, `@Scheduled`, Virtual Threads |
+| 16 Reflection & Proxy | Component scan, `@Autowired`, AOP proxy (`@Transactional`), Jackson |
+| 17 Validation & HTTP | `@Valid`, Filter Chain, `DispatcherServlet`, `RestClient` + timeout |
+| 18 Patterns & SOLID | Strategy `List<PaymentHandler>`, Builder, Decorator/Proxy, Repository |
 
 ---
 
-## 4. Metode Belajar Efektif (Supaya Cepat Naik Level ke Senior)
+## 6. Kebiasaan Wajib Saat Membaca Modul
 
-1. **Jangan sekadar hafal sintaks**: Selalu tanya *"Apa yang terjadi di memory/thread/database?"* dan *"Bagaimana ini bisa gagal di production?"*
-2. **Aturan 30/70**: 30% baca modul / nonton PZN, 70% kerjakan puzzle & ketik ulang kasus nyata.
-3. **Gunakan "Rubber Duck Debugging"**: Setelah menyelesaikan tiap modul, coba jelaskan konsep utamanya dalam 3 kalimat tanpa lihat catatan.
-4. **Catat "Kamus Codebase Senior"**: Sambil belajar repo ini, buka juga repo kerjaan kantor (read-only). Setiap ketemu anotasi/pattern yang dipakai senior (mis. `@Transactional(readOnly = true)`, `CompletableFuture`, `BigDecimal.RoundingMode`), cocokkan ke modul di sini!
-5. **Waspadai jebakan Java 21 vs versi lama**: Materi PZN klasik ditulis sejak era Java 8–17. Di roadmap ini kita sudah memperbarui contoh ke idiom **Java 21 LTS** (misalnya `var`, `record`, `sealed`, `switch` expression, `Virtual Thread`).
+1. **Ketik sendiri, jangan copy-paste!** Tangan yang mengetik sintaks Java jauh lebih cepat hafal daripada mata yang membaca.
+2. **Gunakan Hint bertahap:** Di setiap puzzle ada bagian `💡 Hint`. Baca Hint 1 dulu, coba lagi 5 menit, baru buka Hint 2 jika masih mentok.
+3. **Bandingkan dengan kode kantor (read-only):** Setiap selesai 1 modul, cari 1 file di repo kantor yang memakai konsep tersebut. Di situlah teori berubah jadi pengalaman nyata!
+4. **Catat istilah asing:** Jika ada satu baris kode atau sintaks yang terasa asing (seperti `int...` atau `Objects.equals`), tanyakan — jangan dilewati!
 
----
-
-## 5. Urutan Materi Tambahan (Di Luar Daftar Utama PZN)
-
-Jika kamu sudah selesai sampai Modul 19, lanjutkan secara praktis dengan urutan ini:
-1. **Spring Framework Core & Spring Boot** (IoC, Bean Lifecycle, Configuration, Auto-Config, Profiles)
-2. **Spring Web MVC & REST API Best Practice** (Global `@RestControllerAdvice`, RFC 9457 ProblemDetail, Pagination, Idempotency)
-3. **Spring Data JPA & Hibernate Internals** (N+1 Problem, FetchType, Entity Lifecycle, Dirty Checking, Optimistic/Pessimistic Locking)
-4. **Database Migration** (Flyway / Liquibase) & SQL Indexing (`EXPLAIN ANALYZE`)
-5. **Spring Security** (Filter Chain, JWT / OAuth2, RBAC, CORS/CSRF)
-6. **Observability & Operasional** (Actuator, Micrometer, Prometheus/Grafana, OpenTelemetry tracing, Docker, CI/CD)
-
-> Siap mulai? Buka **[01-java-dasar.md](01-java-dasar.md)**!
+> Siap mendaki tangga pertama? Buka **[01-java-dasar.md](01-java-dasar.md)**!
