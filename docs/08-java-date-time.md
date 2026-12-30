@@ -1,94 +1,105 @@
-# 08 — Java Date & Time (`java.time`)
+# 07 — Java Stream API
 
 ## 🧭 Peta Modul & Prasyarat
 - **Tingkat:** 🥈 Junior → Mid Backend
-- **Prasyarat:** Modul 01–03
-- **Estimasi Waktu:** 2–3 jam
-- **Puzzle Coding:** [DateTimePuzzle.java](../src/main/java/org/lamz/puzzles/m08_datetime/DateTimePuzzle.java) · **Test:** [DateTimePuzzleTest.java](../src/test/java/org/lamz/puzzles/m08_datetime/DateTimePuzzleTest.java)
-- **Target Terukur:** Bisa memilih kelas `java.time` yang tepat, mengonversi hari lokal (`Asia/Jakarta`) ke rentang UTC (`Instant`), dan membuat logic waktu mudah dites dengan `Clock`.
+- **Prasyarat:** Modul 05 (Collection) & Modul 06 (Lambda)
+- **Estimasi Waktu:** 4–5 jam
+- **Puzzle Coding:** [StreamPuzzle.java](../src/main/java/org/lamz/puzzles/m07_stream/StreamPuzzle.java) · **Test:** [StreamPuzzleTest.java](../src/test/java/org/lamz/puzzles/m07_stream/StreamPuzzleTest.java)
+- **Target Terukur:** Membangun pipeline data declarative (`filter`, `map`, `flatMap`, `groupingBy`, `reduce`, `toMap` aman duplikat) dan tahu batas tegas kapan harus pindah ke **SQL** daripada Stream di JVM.
 
 ---
 
-## 🟢 Level 1 — Pemula (Jangan Pakai `java.util.Date` Lagi!)
+## 🟢 Level 1 — Pemula (Analogi Ban Berjalan)
 
-Dulu Java punya `Date`, `Calendar`, dan `SimpleDateFormat` yang membingungkan dan rawan bug. Di Java modern, **selalu gunakan `java.time`** (semua class-nya **immutable** dan **thread-safe**):
-
-| Class | Menyimpan Apa? | Contoh | Dipakai Untuk |
-| :--- | :--- | :--- | :--- |
-| **`Instant`** | Titik waktu absolut UTC | `2026-12-30T02:30:00Z` | Audit `createdAt`, `updatedAt`, `expiredAt` |
-| **`LocalDate`** | Tanggal saja | `2026-12-30` | Tanggal lahir, jatuh tempo invoice |
-| **`LocalTime`** | Jam saja | `09:30:00` | Jam buka toko |
-| **`LocalDateTime`** | Tanggal + jam (tanpa zona!) | `2026-12-30T09:30` | Hati-hati: ambigu kalau server UTC & user WIB! |
-| **`ZonedDateTime`** | Tanggal + jam + zona IANA | `2026-12-30T09:30+07:00[Asia/Jakarta]` | Konversi waktu lokal ↔ UTC |
-| **`Duration`** | Selisih jam/menit/detik | `Duration.ofMinutes(5)` | TTL OTP, timeout |
-| **`Period`** | Selisih tahun/bulan/hari | `Period.ofDays(7)` | Masa langganan, umur |
-
-### Contoh Dasar: Immutability!
+Stream = `Source` → `Intermediate (Lazy)` → `Terminal (Eager)`.
 ```java
-LocalDate hariIni = LocalDate.of(2026, 12, 30);
-hariIni.plusDays(1); // ❌ TIDAK mengubah hariIni! (karena immutable!)
-LocalDate besok = hariIni.plusDays(1); // ✅ wajib simpan return value-nya!
+List<String> activeEmails = users.stream()
+    .filter(User::isActive)     // saring hanya yang aktif
+    .map(User::getEmail)        // ubah User -> String email
+    .toList();                  // kumpulkan ke List immutable (Java 16+)
 ```
-
-### Contoh Konversi Hari Jakarta (WIB, UTC+7) → UTC
-```java
-LocalDate tanggal = LocalDate.of(2026, 12, 30);
-ZoneId jakarta = ZoneId.of("Asia/Jakarta");
-
-Instant mulaiUtc = tanggal.atStartOfDay(jakarta).toInstant();               // 2026-12-29T17:00:00Z
-Instant akhirUtc = tanggal.plusDays(1).atStartOfDay(jakarta).toInstant();   // 2026-12-30T17:00:00Z
-```
-*(Perhatikan betapa bersihnya `atStartOfDay(zone).toInstant()` — tidak perlu hitung manual `-7 jam`!)*
+**Beda `map` vs `flatMap`:**
+- `map` = 1→1 (`Order` → `String orderId`).
+- `flatMap` = 1→banyak lalu **diratakan** (`Order` → `Stream<OrderItem>`).
 
 ---
 
-## 🟡 Level 2 — Menengah (Trik Senior: Inject `java.time.Clock`!)
+## 🟡 Level 2 — Menengah (Collectors Produksi & `BigDecimal`)
 
-**Masalah:** Kalau di service kamu menulis `Instant.now()`, unit test menjadi sulit karena waktu komputer terus berubah!
-
-**Solusi:** Terima parameter **`Clock`** (di Spring Boot cukup daftarkan `@Bean Clock clock() { return Clock.systemUTC(); }`):
 ```java
-public static boolean isExpired(Instant createdAt, Duration ttl, Clock clock) {
-    Instant deadline = createdAt.plus(ttl);
-    return Instant.now(clock).isAfter(deadline); // tepat di batas = belum expired!
-}
+// 1. Total uang (BigDecimal) — tidak ada sum() bawaan, gunakan reduce!
+BigDecimal revenue = paidItems.stream()
+    .map(OrderItem::subtotal)
+    .reduce(BigDecimal.ZERO, BigDecimal::add);
+
+// 2. Grouping + sum kuantitas per kategori
+Map<String, Integer> qtyByCategory = paidItems.stream()
+    .collect(Collectors.groupingBy(OrderItem::category, Collectors.summingInt(OrderItem::qty)));
+
+// 3. toMap() AMAN DUPLIKAT (wajib merge function bila key bisa bentrok!)
+Map<String, BigDecimal> latestPriceBySku = items.stream()
+    .collect(Collectors.toMap(
+        OrderItem::sku,
+        OrderItem::unitPrice,
+        (oldPrice, newPrice) -> newPrice // cegah IllegalStateException: Duplicate key!
+    ));
+
+// 4. Urutkan Map berdasarkan value descending & ambil Top-N key
+List<String> topN = revenueByCategory.entrySet().stream()
+    .sorted(Map.Entry.<String, BigDecimal>comparingByValue().reversed())
+    .limit(limit)
+    .map(Map.Entry::getKey)
+    .toList();
 ```
-Di unit test, kamu tinggal pakai **`Clock.fixed(...)`** — test 100% stabil selamanya tanpa `Thread.sleep()`!
+**3 Hukum Emas:** (1) *Lazy* sampai ada terminal op, (2) *One-shot* (tidak bisa dipakai ulang), (3) Tidak memodifikasi koleksi sumber.
 
 ---
 
-## 🔴 Level 3 — Lanjutan & Expert (Jebakan Produksi)
+## 🔴 Level 3 — Lanjutan & Expert (War Stories & Jebakan Produksi)
 
-1. **Server Docker UTC vs User WIB:** Query laporan "transaksi hari ini di Jakarta" memakai `00:00Z..24:00Z` akan meleset 7 jam! Selalu konversi lewat `atStartOfDay(zone).toInstant()` dengan interval setengah terbuka `[startInclusive, endExclusive)`.
-2. **`SimpleDateFormat` Tidak Thread-Safe:** Jika ditaruh sebagai `static final` di Spring Singleton, tanggal antar user bisa saling tertimpa! Selalu pakai **`DateTimeFormatter`** (immutable & thread-safe).
-3. **`plusMonths(1)` di Akhir Bulan:** `LocalDate.of(2026, 1, 31).plusMonths(1)` hasilnya **`2026-02-28`** (otomatis dipotong ke hari terakhir yang valid).
+### 💀 War Story #1 — `OOMKilled` Gara-gara `findAll().stream().filter(...)`!
+- **Gejala:** Endpoint laporan bulanan jalan mulus di staging (200 baris). Hari pertama rilis di production (1,2 juta baris di tabel `transactions`), pod Kubernetes langsung restart dengan `java.lang.OutOfMemoryError: Java heap space`!
+- **Root Cause:** Engineer menarik seluruh tabel ke RAM memakai `txRepo.findAll()` lalu memfilter tanggal & melakukan `groupingBy` di Java Stream!
+- **Fix:** **Push computation to the database!** Gunakan `SELECT category, SUM(amount) FROM transactions WHERE status = 'PAID' AND created_at >= ? AND created_at < ? GROUP BY category` (dengan index!). Data yang masuk ke JVM turun dari 1,2 juta baris jadi **8 baris**!
+
+### 💀 War Story #2 — `parallelStream()` Melumpuhkan Seluruh Microservice
+- **Gejala:** Saat 1 endpoint export PDF memakai `userIds.parallelStream().map(id -> httpClient.getProfile(id))`, endpoint login dan checkout ikut melambat dari 30 ms menjadi 15 detik!
+- **Root Cause:** `parallelStream()` memakai **`ForkJoinPool.commonPool()`** (ukuran ≈ `jumlah CPU core - 1`, sering cuma **1–3 thread** di container Docker 2 vCPU!). Blocking HTTP call menyumbat pool bersama seluruh JVM!
+- **Fix:** **Dilarang keras** melakukan blocking I/O (DB/HTTP/Redis) di dalam `parallelStream()`. Gunakan `CompletableFuture` dengan *custom executor* atau **Virtual Threads Java 21** (Modul 15)!
+
+### Jebakan `Collectors.toMap` + Nilai `null`
+`Collectors.toMap()` melempar **`NullPointerException`** jika *value* yang di-map bernilai `null` (bug/design choice terkenal di JDK `HashMap.merge`). Jika value bisa `null`, gunakan loop `for` dengan `HashMap` biasa!
 
 ---
 
 ## 🧩 Tantangan Puzzle Bertingkat
 
 ### A. Puzzle Teori
-#### 🟢 Puzzle 8.1 — Immutability Trap
-`LocalDate d = LocalDate.of(2026, 12, 30); d.plusDays(5); System.out.println(d);` → output?
-<details><summary>✅ Kunci & Pembahasan</summary><code>2026-12-30</code>! Semua class <code>java.time</code> immutable; wajib simpan return value-nya.</details>
+#### 🟡 Puzzle 7.1 — Berapa Kali `filter` Jalan?
+`List.of(1, 2, 3, 4, 5).stream().filter(... genap ...).map(...).findFirst()`
+<details><summary>✅ Kunci & Pembahasan</summary>Hanya elemen <code>1</code> dan <code>2</code> yang disentuh (vertical evaluation + short-circuit <code>findFirst</code>).</details>
+
+#### 🔴 Puzzle 7.2 — `Collectors.toMap()` dengan Value `null`
+Apa yang terjadi jika `items.stream().collect(Collectors.toMap(Item::id, Item::note))` dan salah satu `note` bernilai `null`?
+<details><summary>✅ Kunci & Pembahasan</summary><strong><code>NullPointerException</code>!</strong> Ini perilaku terkenal <code>Collectors.toMap</code> yang memakai <code>Map.merge()</code> internal.</details>
 
 ---
 
-### B. Puzzle Coding (TDD di [DateTimePuzzle.java](../src/main/java/org/lamz/puzzles/m08_datetime/DateTimePuzzle.java))
-
-Jalankan test: `.\gradlew.bat test --tests "org.lamz.puzzles.m08_datetime.DateTimePuzzleTest"`
+### B. Puzzle Coding (TDD di [StreamPuzzle.java](../src/main/java/org/lamz/puzzles/m07_stream/StreamPuzzle.java))
+Jalankan test: `.\gradlew.bat test --tests "org.lamz.puzzles.m07_stream.StreamPuzzleTest"`
 
 | Tingkat | Method | Hint |
 | :---: | :--- | :--- |
-| 🟢 | `localDayToUtcRange(LocalDate, ZoneId)` | <details><summary>💡 Hint</summary><code>start = date.atStartOfDay(zone).toInstant()</code>, <code>end = date.plusDays(1).atStartOfDay(zone).toInstant()</code>.</details> |
-| 🟢 | `isExpired(Instant, Duration, Clock)` | <details><summary>💡 Hint</summary><code>return Instant.now(clock).isAfter(createdAt.plus(ttl));</code>.</details> |
-| 🟡 | `countBusinessDays(LocalDate, LocalDate)` | <details><summary>💡 Hint</summary>Jika <code>start.isAfter(end)</code> return <code>0</code>. Loop dari <code>start</code> sampai <code>!cur.isAfter(end)</code> (atau pakai <code>start.datesUntil(end.plusDays(1))</code>), hitung yang <code>getDayOfWeek()</code> bukan <code>SATURDAY</code> / <code>SUNDAY</code>.</details> |
+| 🟢 | `totalPaidRevenue` | <details><summary>💡 Hint</summary><code>filter("PAID")</code> → <code>flatMap(o -&gt; o.items().stream())</code> → <code>map(OrderItem::subtotal)</code> → <code>reduce(BigDecimal.ZERO, BigDecimal::add)</code>.</details> |
+| 🟡 | `paidQuantityByCategory` | <details><summary>💡 Hint</summary><code>Collectors.groupingBy(OrderItem::category, Collectors.summingInt(OrderItem::qty))</code>.</details> |
+| 🟢 | `distinctPaidSkusSorted` | <details><summary>💡 Hint</summary><code>map(OrderItem::sku).distinct().sorted().toList()</code>.</details> |
+| 🔴 | `topCategoriesByRevenue` | <details><summary>💡 Hint</summary><code>groupingBy(..., Collectors.reducing(BigDecimal.ZERO, OrderItem::subtotal, BigDecimal::add))</code> → sort <code>entrySet()</code> descending → <code>limit</code> → <code>map(Entry::getKey)</code>.</details> |
 
 ---
 
 ## 📏 Rubrik Penilaian Mandiri
-- **🥉 Bronze:** Bisa memakai `LocalDate`, `Instant`, `Duration`, dan ingat sifat immutable `java.time`.
-- **🥈 Silver:** Semua test di `DateTimePuzzleTest` **hijau** & paham pola `Clock` injection.
-- **🥇 Gold:** Bisa menjelaskan masalah UTC vs WIB pada query laporan dan bahaya `SimpleDateFormat` di server multithread.
+- **🥉 Bronze:** Paham pipeline `filter` → `map` → `toList()` dan *lazy evaluation*.
+- **🥈 Silver:** Semua test di `StreamPuzzleTest` **hijau** + paham `flatMap` & `groupingBy`.
+- **🥇 Gold:** Bisa menjelaskan bahaya `findAll().stream()`, `parallelStream()` + blocking I/O di container 2 vCPU, dan `NullPointerException` di `Collectors.toMap()`.
 
-Lanjut ke **[09-java-io-nio.md](09-java-io-nio.md)** →
+Lanjut ke **[08-java-date-time.md](08-java-date-time.md)** →
