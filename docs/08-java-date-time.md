@@ -1,105 +1,94 @@
-# 07 — Java Stream API
+# 08 — Java Date & Time (`java.time`)
 
-> **Puzzle Coding**: [StreamPuzzle.java](../src/main/java/org/lamz/puzzles/m07_stream/StreamPuzzle.java) · **Test**: [StreamPuzzleTest.java](../src/test/java/org/lamz/puzzles/m07_stream/StreamPuzzleTest.java)
-
-## 1. Tujuan & Relevansi Spring Boot
-Di codebase Spring Boot modern, transformasi data dari database ke response API hampir seluruhnya menggunakan Stream:
-- `orders.stream().map(this::toDto).toList()`
-- Aggregasi laporan per kategori/merchant dengan `Collectors.groupingBy(...)`
-- Menggabungkan list bersarang (`Order -> List<OrderItem>`) menggunakan `flatMap(...)`
-
----
-
-## 2. Anatomi Pipeline Stream
-
-```mermaid
-flowchart LR
-    S["Source<br/>list.stream()"] --> I1["Intermediate (Lazy)<br/>filter / map / flatMap / distinct / sorted"]
-    I1 --> I2["Intermediate (Lazy)<br/>limit / skip / peek"]
-    I2 --> T["Terminal (Eager)<br/>toList / collect / reduce / count / findFirst"]
-```
-
-**3 Hukum Emas Stream**:
-1. **Lazy Evaluation**: Intermediate operation **TIDAK dieksekusi** sampai ada terminal operation!
-2. **Sekali Pakai (One-shot)**: Stream yang sudah ditutup terminal operation tidak bisa dipakai ulang → `IllegalStateException: stream has already been operated upon or closed`.
-3. **Tidak Memodifikasi Source**: Stream tidak mengubah `List` aslinya.
-
-### Operasi Wajib Kuasai
-- **Mapping**: `map` (1→1), `flatMap` (1→banyak, meratakan nested stream).
-- **Filtering**: `filter`, `distinct`, `limit`, `skip`, `takeWhile`, `dropWhile`.
-- **Sorting**: `sorted(Comparator.comparing(Order::amount).reversed())`.
-- **Short-circuit Terminal**: `findFirst`, `findAny`, `anyMatch`, `allMatch`, `noneMatch`.
-- **Reduction**: `reduce(identity, accumulator)` atau primitif `mapToInt(...).sum()`.
-- **Collectors Sakti**:
-  - `toList()` (Java 16+, unmodifiable list — lebih ringkas dari `Collectors.toList()`).
-  - `Collectors.toMap(keyFn, valFn, mergeFn)` → **selalu sediakan `mergeFn`** kalau ada potensi duplicate key!
-  - `Collectors.groupingBy(Order::status, Collectors.counting())`
-  - `Collectors.groupingBy(Order::status, Collectors.mapping(Order::id, Collectors.toList()))`
-  - `Collectors.partitioningBy(o -> o.amount() > 100_000)`
-  - `Collectors.joining(", ", "[", "]")`
-  - `Collectors.teeing(c1, c2, merger)` (Java 12+) — hitung 2 agregasi dalam 1 pass!
+## 🧭 Peta Modul & Prasyarat
+- **Tingkat:** 🥈 Junior → Mid Backend
+- **Prasyarat:** Modul 01–03
+- **Estimasi Waktu:** 2–3 jam
+- **Puzzle Coding:** [DateTimePuzzle.java](../src/main/java/org/lamz/puzzles/m08_datetime/DateTimePuzzle.java) · **Test:** [DateTimePuzzleTest.java](../src/test/java/org/lamz/puzzles/m08_datetime/DateTimePuzzleTest.java)
+- **Target Terukur:** Bisa memilih kelas `java.time` yang tepat, mengonversi hari lokal (`Asia/Jakarta`) ke rentang UTC (`Instant`), dan membuat logic waktu mudah dites dengan `Clock`.
 
 ---
 
-## 3. Jebakan Umum (Production Gotchas)
+## 🟢 Level 1 — Pemula (Jangan Pakai `java.util.Date` Lagi!)
 
-1. **Duplicate Key di `Collectors.toMap()`**: Tanpa *merge function*, dua item dengan key sama langsung melempar `IllegalStateException: Duplicate key`.
-2. **Overusing `parallelStream()` di Web Server**: `parallelStream()` memakai `ForkJoinPool.commonPool()` yang **dibagi satu JVM penuh!** Jangan pernah melakukan blocking I/O (query DB / HTTP call) di dalam `parallelStream()` karena bisa membuat seluruh request Tomcat ikut macet!
-3. **N+1 / Heavy Work di Memory**: Kalau tabel punya 500.000 baris, **jangan** `findAll().stream().filter(...)`! Filter, sort, dan `GROUP BY` harus dilakukan di **SQL/database**, bukan ditarik semua ke Heap JVM!
-4. **Salah pakai `peek()`**: `peek()` hanya untuk debugging — di Java 9+, jika tidak mempengaruhi hasil (misal `count()` pada sumber berukuran tetap), JVM boleh melewatinya!
+Dulu Java punya `Date`, `Calendar`, dan `SimpleDateFormat` yang membingungkan dan rawan bug. Di Java modern, **selalu gunakan `java.time`** (semua class-nya **immutable** dan **thread-safe**):
 
----
+| Class | Menyimpan Apa? | Contoh | Dipakai Untuk |
+| :--- | :--- | :--- | :--- |
+| **`Instant`** | Titik waktu absolut UTC | `2026-12-30T02:30:00Z` | Audit `createdAt`, `updatedAt`, `expiredAt` |
+| **`LocalDate`** | Tanggal saja | `2026-12-30` | Tanggal lahir, jatuh tempo invoice |
+| **`LocalTime`** | Jam saja | `09:30:00` | Jam buka toko |
+| **`LocalDateTime`** | Tanggal + jam (tanpa zona!) | `2026-12-30T09:30` | Hati-hati: ambigu kalau server UTC & user WIB! |
+| **`ZonedDateTime`** | Tanggal + jam + zona IANA | `2026-12-30T09:30+07:00[Asia/Jakarta]` | Konversi waktu lokal ↔ UTC |
+| **`Duration`** | Selisih jam/menit/detik | `Duration.ofMinutes(5)` | TTL OTP, timeout |
+| **`Period`** | Selisih tahun/bulan/hari | `Period.ofDays(7)` | Masa langganan, umur |
 
-## 4. Puzzle Pemahaman
-
-### Puzzle 7.1 — Berapa Kali `filter` Dieksekusi?
+### Contoh Dasar: Immutability!
 ```java
-List.of(1, 2, 3, 4, 5).stream()
-    .filter(n -> {
-        System.out.print("F" + n + " ");
-        return n % 2 == 0;
-    })
-    .map(n -> {
-        System.out.print("M" + n + " ");
-        return n * 10;
-    })
-    .findFirst();
+LocalDate hariIni = LocalDate.of(2026, 12, 30);
+hariIni.plusDays(1); // ❌ TIDAK mengubah hariIni! (karena immutable!)
+LocalDate besok = hariIni.plusDays(1); // ✅ wajib simpan return value-nya!
 ```
-<details>
-<summary>Lihat Kunci & Pembahasan</summary>
 
-Output: `F1 F2 M2 `
-
-Stream bekerja secara **vertical/element-by-element** (bukan per tahap seluruh list!) dan bersifat **lazy + short-circuit**. Begitu angka `2` lolos `filter`, masuk `map`, dan diterima `findFirst()`, elemen `3, 4, 5` tidak pernah disentuh!
-</details>
-
-### Puzzle 7.2 — Stream Tanpa Terminal Operation
+### Contoh Konversi Hari Jakarta (WIB, UTC+7) → UTC
 ```java
-List<String> log = new ArrayList<>();
-Stream.of("a", "b", "c").map(s -> { log.add(s); return s.toUpperCase(); });
-System.out.println(log.size());
+LocalDate tanggal = LocalDate.of(2026, 12, 30);
+ZoneId jakarta = ZoneId.of("Asia/Jakarta");
+
+Instant mulaiUtc = tanggal.atStartOfDay(jakarta).toInstant();               // 2026-12-29T17:00:00Z
+Instant akhirUtc = tanggal.plusDays(1).atStartOfDay(jakarta).toInstant();   // 2026-12-30T17:00:00Z
 ```
-<details>
-<summary>Lihat Kunci & Pembahasan</summary>
-
-Output: `0`
-
-Karena tidak ada terminal operation (`toList()`, `forEach()`, dll), pipeline Stream tidak pernah dijalankan sama sekali!
-</details>
-
-### Puzzle 7.3 — Tantangan Coding (TDD)
-Buka [StreamPuzzle.java](../src/main/java/org/lamz/puzzles/m07_stream/StreamPuzzle.java) — latihan nyata aggregasi e-commerce: `flatMap` item order, total revenue dengan `BigDecimal`, `groupingBy`, top-N kategori, dan `toMap` aman duplikat!
-```powershell
-.\gradlew.bat test --tests "org.lamz.puzzles.m07_stream.StreamPuzzleTest"
-```
+*(Perhatikan betapa bersihnya `atStartOfDay(zone).toInstant()` — tidak perlu hitung manual `-7 jam`!)*
 
 ---
 
-## 5. Checklist Sebelum Lanjut
-- [ ] Saya paham beda `map` vs `flatMap` dan *lazy evaluation*.
-- [ ] Saya tahu kapan pakai `SQL GROUP BY` vs `Stream groupingBy`.
-- [ ] Saya selalu memberi *merge function* pada `Collectors.toMap()` bila key bisa berulang.
-- [ ] Saya menghindari `parallelStream()` untuk operasi blocking I/O.
-- [ ] Semua test di `StreamPuzzleTest` lulus 100%.
+## 🟡 Level 2 — Menengah (Trik Senior: Inject `java.time.Clock`!)
 
-Lanjut ke **[08-java-date-time.md](08-java-date-time.md)** →
+**Masalah:** Kalau di service kamu menulis `Instant.now()`, unit test menjadi sulit karena waktu komputer terus berubah!
+
+**Solusi:** Terima parameter **`Clock`** (di Spring Boot cukup daftarkan `@Bean Clock clock() { return Clock.systemUTC(); }`):
+```java
+public static boolean isExpired(Instant createdAt, Duration ttl, Clock clock) {
+    Instant deadline = createdAt.plus(ttl);
+    return Instant.now(clock).isAfter(deadline); // tepat di batas = belum expired!
+}
+```
+Di unit test, kamu tinggal pakai **`Clock.fixed(...)`** — test 100% stabil selamanya tanpa `Thread.sleep()`!
+
+---
+
+## 🔴 Level 3 — Lanjutan & Expert (Jebakan Produksi)
+
+1. **Server Docker UTC vs User WIB:** Query laporan "transaksi hari ini di Jakarta" memakai `00:00Z..24:00Z` akan meleset 7 jam! Selalu konversi lewat `atStartOfDay(zone).toInstant()` dengan interval setengah terbuka `[startInclusive, endExclusive)`.
+2. **`SimpleDateFormat` Tidak Thread-Safe:** Jika ditaruh sebagai `static final` di Spring Singleton, tanggal antar user bisa saling tertimpa! Selalu pakai **`DateTimeFormatter`** (immutable & thread-safe).
+3. **`plusMonths(1)` di Akhir Bulan:** `LocalDate.of(2026, 1, 31).plusMonths(1)` hasilnya **`2026-02-28`** (otomatis dipotong ke hari terakhir yang valid).
+
+---
+
+## 🧩 Tantangan Puzzle Bertingkat
+
+### A. Puzzle Teori
+#### 🟢 Puzzle 8.1 — Immutability Trap
+`LocalDate d = LocalDate.of(2026, 12, 30); d.plusDays(5); System.out.println(d);` → output?
+<details><summary>✅ Kunci & Pembahasan</summary><code>2026-12-30</code>! Semua class <code>java.time</code> immutable; wajib simpan return value-nya.</details>
+
+---
+
+### B. Puzzle Coding (TDD di [DateTimePuzzle.java](../src/main/java/org/lamz/puzzles/m08_datetime/DateTimePuzzle.java))
+
+Jalankan test: `.\gradlew.bat test --tests "org.lamz.puzzles.m08_datetime.DateTimePuzzleTest"`
+
+| Tingkat | Method | Hint |
+| :---: | :--- | :--- |
+| 🟢 | `localDayToUtcRange(LocalDate, ZoneId)` | <details><summary>💡 Hint</summary><code>start = date.atStartOfDay(zone).toInstant()</code>, <code>end = date.plusDays(1).atStartOfDay(zone).toInstant()</code>.</details> |
+| 🟢 | `isExpired(Instant, Duration, Clock)` | <details><summary>💡 Hint</summary><code>return Instant.now(clock).isAfter(createdAt.plus(ttl));</code>.</details> |
+| 🟡 | `countBusinessDays(LocalDate, LocalDate)` | <details><summary>💡 Hint</summary>Jika <code>start.isAfter(end)</code> return <code>0</code>. Loop dari <code>start</code> sampai <code>!cur.isAfter(end)</code> (atau pakai <code>start.datesUntil(end.plusDays(1))</code>), hitung yang <code>getDayOfWeek()</code> bukan <code>SATURDAY</code> / <code>SUNDAY</code>.</details> |
+
+---
+
+## 📏 Rubrik Penilaian Mandiri
+- **🥉 Bronze:** Bisa memakai `LocalDate`, `Instant`, `Duration`, dan ingat sifat immutable `java.time`.
+- **🥈 Silver:** Semua test di `DateTimePuzzleTest` **hijau** & paham pola `Clock` injection.
+- **🥇 Gold:** Bisa menjelaskan masalah UTC vs WIB pada query laporan dan bahaya `SimpleDateFormat` di server multithread.
+
+Lanjut ke **[09-java-io-nio.md](09-java-io-nio.md)** →
