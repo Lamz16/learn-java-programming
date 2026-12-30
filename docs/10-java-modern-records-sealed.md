@@ -2,45 +2,37 @@
 
 ## 🧭 Peta Modul & Prasyarat
 - **Tingkat:** 🥈 Mid Backend (Java 21 LTS Idioms)
-- **Prasyarat:** Modul 01 (Switch), 02 (OOP/Interface) & 05 (Immutable `List.copyOf`)
+- **Prasyarat:** Modul 01 (`switch`), 02 (OOP), 05 (`List.copyOf`)
 - **Estimasi Waktu:** 3 jam
 - **Puzzle Coding:** [ModernJavaPuzzle.java](../src/main/java/org/lamz/puzzles/m10_modern/ModernJavaPuzzle.java) · **Test:** [ModernJavaPuzzleTest.java](../src/test/java/org/lamz/puzzles/m10_modern/ModernJavaPuzzleTest.java)
-- **Target Terukur:** Bisa memakai `record` untuk DTO aman, `sealed interface` untuk memodelkan state tertutup, dan `switch` pattern matching *exhaustive* (tanpa `default`).
+- **Target Terukur:** Mengganti DTO boilerplate dengan `record` immutable, memodelkan hasil/state bisnis tertutup dengan `sealed interface`, dan membiarkan compiler menjaga kelengkapan logika via exhaustive `switch`.
 
 ---
 
-## 🟢 Level 1 — Pemula (`record` = DTO Tanpa Boilerplate!)
+## 🟢 Level 1 — Pemula (`record` = DTO Bersih Tanpa Lombok!)
 
-**Masalah:** Dulu membuat 1 class DTO sederhana butuh 50 baris (field, constructor, getter, `equals`, `hashCode`, `toString`).
-
-**Solusi (`record`, Java 16+):** Cukup **1 baris**!
 ```java
-public record UserDto(String name, String email) {}
-
-var user = new UserDto("Andika", "andika@example.com");
-System.out.println(user.name()); // accessor tanpa prefix "get"! Output: Andika
-System.out.println(user);        // UserDto[name=Andika, email=andika@example.com]
-```
-
-### Compact Constructor (Validasi & Defensive Copy!)
-`record` bisa diberi constructor singkat tanpa daftar parameter untuk memvalidasi atau menyalin `List` agar benar-benar immutable:
-```java
-public record Article(String title, List<String> tags) {
-    public Article {
-        Objects.requireNonNull(title, "title wajib diisi");
-        tags = List.copyOf(Objects.requireNonNull(tags, "tags wajib diisi")); // defensive copy!
+public record CreateOrderRequest(String userId, BigDecimal amount, List<String> itemSkus) {
+    // Compact constructor: validasi & defensive copy sebelum field disimpan!
+    public CreateOrderRequest {
+        Objects.requireNonNull(userId, "userId wajib diisi");
+        if (amount == null || amount.compareTo(BigDecimal.ZERO) <= 0) {
+            throw new IllegalArgumentException("amount harus > 0: " + amount);
+        }
+        userId = userId.strip();
+        itemSkus = List.copyOf(Objects.requireNonNull(itemSkus, "itemSkus wajib diisi"));
     }
 }
 ```
-*(Kalau tidak pakai `List.copyOf(tags)`, orang luar masih bisa memodifikasi list asli yang tadi dikirim ke constructor!)*
+- Accessor tanpa `get`: `req.userId()`, bukan `req.getUserId()`.
+- Otomatis punya `equals()`, `hashCode()`, dan `toString()` yang benar.
+- Jackson (Spring Boot 3+) mendukung serialisasi/deserialisasi `record` langsung tanpa konfigurasi tambahan!
 
 ---
 
-## 🟡 Level 2 — Menengah (`sealed interface` & Exhaustive `switch` Java 21)
+## 🟡 Level 2 — Menengah (`sealed interface` + Exhaustive `switch` Java 21)
 
-**Masalah:** Sebuah hasil pembayaran hanya boleh punya 3 kemungkinan: `Success`, `Pending`, atau `Failed`. Jika memakai `interface` biasa, siapa pun bisa menambah class baru dan kamu bisa **lupa menanganinya** di `if-else`!
-
-**Solusi (`sealed` + `permits`):** Kita **mengunci** daftar subtype yang boleh ada:
+**Kasus Nyata Payment Gateway:** Hasil charge hanya boleh 3 status — tidak boleh ada `String status` bebas yang bisa typo `"SUCCES"`!
 ```java
 public sealed interface PaymentResult
     permits PaymentResult.Success, PaymentResult.Pending, PaymentResult.Failed {
@@ -49,58 +41,46 @@ public sealed interface PaymentResult
     record Pending(String paymentCode) implements PaymentResult {}
     record Failed(String reason, boolean retryable) implements PaymentResult {}
 }
-```
-Lalu di Java 21 kita bisa membongkar isinya langsung di `switch` (**Record Pattern + `when` guard**):
-```java
-String describe(PaymentResult result) {
+
+String handleResult(PaymentResult result) {
     return switch (result) {
         case PaymentResult.Success(var txId, var paidAt) -> "PAID:" + txId;
         case PaymentResult.Pending(var code) -> "WAITING:" + code;
         case PaymentResult.Failed(var reason, var retryable) when retryable -> "RETRY:" + reason;
         case PaymentResult.Failed(var reason, var retryable) -> "FAILED:" + reason;
-        // TANPA default! Compiler menjamin SEMUA kemungkinan sudah ditangani!
+        // TANPA `default`! Compiler memeriksa SEMUA subtype secara ketat!
     };
 }
 ```
-Atau pengecekan cepat 1 kondisi memakai `instanceof` record pattern:
+Atau pengecekan 1 baris dengan `instanceof` record pattern:
 ```java
 boolean retry = result instanceof PaymentResult.Failed(var reason, var retryable) && retryable;
 ```
 
 ---
 
-## 🔴 Level 3 — Lanjutan & Expert (Kapan Pakai & Jebakan)
+## 🔴 Level 3 — Lanjutan & Expert (Keputusan Desain Senior)
 
-1. **Jangan Pakai `record` untuk `@Entity` JPA!** Hibernate butuh no-arg constructor dan proxy mutable. Pakai `record` untuk **DTO Request/Response, Value Object, Domain Event, dan Query Projection**.
-2. **Jangan Tambahkan `default` pada `switch` dari `sealed` Type!** Kalau tim menambah subtype baru `Refunded`, compiler **langsung memberi error** di semua `switch` yang lupa meng-handle `Refunded` — bug tertangkap sebelum masuk produksi!
-3. **`switch` terhadap `null`:** Tanpa `case null -> ...`, `switch (null)` melempar `NullPointerException`.
+1. **Jangan Pakai `record` untuk `@Entity` JPA!** Hibernate butuh no-arg constructor, mutability, dan subclass proxy untuk lazy loading. Pakai `record` untuk **DTO Request/Response, Command/Query, Domain Event, Value Object, dan JPA Query Projection** (`SELECT new com.app.OrderSummary(o.id, o.total) FROM Order o`)!
+2. **Kenapa `default` di `switch (sealedType)` Adalah Anti-Pattern?** 6 bulan lagi junior menambah `record Refunded(...) implements PaymentResult {}`. Tanpa `default`, **compiler langsung memaksa** seluruh 7 service yang memproses `PaymentResult` untuk meng-handle `Refunded` sebelum kode bisa di-compile! Dengan `default`, `Refunded` akan diam-diam jatuh ke fallback salah di production!
+3. **Waspadai `record` + Secret:** Jangan taruh password/token mentah di `record` biasa — **`toString()` otomatis akan mencetak seluruh fieldnya ke log!** Override `toString()` untuk mengembalikan `"***"` atau gunakan wrapper `SecretString`.
 
 ---
 
 ## 🧩 Tantangan Puzzle Bertingkat
-
-### A. Puzzle Teori
-#### 🟡 Puzzle 10.1 — Apakah `record TagBag(List<String> tags) {}` Aman?
-Jika pemanggil menyimpan referensi ke `ArrayList` asli lalu memanggil `raw.add("baru")`, apakah `bag.tags()` ikut berubah?
-<details><summary>✅ Kunci & Pembahasan</summary><strong>Ya, ikut berubah!</strong> <code>record</code> hanya bersifat <em>shallow immutable</em>. Solusi: tambahkan compact constructor <code>tags = List.copyOf(tags);</code>.</details>
-
----
-
-### B. Puzzle Coding (TDD di [ModernJavaPuzzle.java](../src/main/java/org/lamz/puzzles/m10_modern/ModernJavaPuzzle.java))
-
 Jalankan test: `.\gradlew.bat test --tests "org.lamz.puzzles.m10_modern.ModernJavaPuzzleTest"`
 
 | Tingkat | Bagian | Hint |
 | :---: | :--- | :--- |
-| 🟢 | `Article` compact constructor | <details><summary>💡 Hint</summary>Tambahkan <code>public Article { tags = List.copyOf(Objects.requireNonNull(tags)); }</code> di dalam body record <code>Article</code>.</details> |
-| 🟡 | `describe(PaymentResult)` | <details><summary>💡 Hint</summary>Lihat contoh exhaustive <code>switch</code> di Level 2 — perhatikan tidak butuh <code>default</code>!</details> |
-| 🟢 | `shouldRetry(PaymentResult)` | <details><summary>💡 Hint</summary>Satu baris: <code>return result instanceof PaymentResult.Failed(var reason, var retryable) &amp;&amp; retryable;</code>.</details> |
+| 🟢 | `Article` compact constructor | <details><summary>💡 Hint</summary><code>public Article { tags = List.copyOf(Objects.requireNonNull(tags)); }</code>.</details> |
+| 🟡 | `describe(PaymentResult)` | <details><summary>💡 Hint</summary>Exhaustive <code>switch</code> tanpa <code>default</code> dengan record pattern + <code>when retryable</code>.</details> |
+| 🟢 | `shouldRetry(PaymentResult)` | <details><summary>💡 Hint</summary><code>result instanceof PaymentResult.Failed(var reason, var retryable) &amp;&amp; retryable</code>.</details> |
 
 ---
 
 ## 📏 Rubrik Penilaian Mandiri
-- **🥉 Bronze:** Bisa membuat `record` sederhana dan memanggil accessor-nya.
-- **🥈 Silver:** Semua test di `ModernJavaPuzzleTest` **hijau** termasuk defensive copy & exhaustive `switch`.
-- **🥇 Gold:** Bisa menjelaskan kenapa `record` tidak cocok untuk `@Entity` JPA dan manfaat *Sum Types* (`sealed`) tanpa `default`.
+- **🥉 Bronze:** Bisa membuat `record` dan memanggil accessor-nya.
+- **🥈 Silver:** Semua test di `ModernJavaPuzzleTest` **hijau** (termasuk defensive copy & exhaustive `switch`).
+- **🥇 Gold:** Tahu batas `record` vs `@Entity` JPA, bahaya `toString()` pada `record` berisi secret, dan nilai bisnis *Sum Types* tanpa `default`.
 
 Lanjut ke **[11-java-maven-dan-gradle.md](11-java-maven-dan-gradle.md)** →
