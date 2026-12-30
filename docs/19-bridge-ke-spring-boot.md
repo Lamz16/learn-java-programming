@@ -1,73 +1,96 @@
 # 19 — Bridge ke Spring Boot & Rencana Handover Senior (30-60-90 Hari)
 
-> **👴 Surat dari Senior Sebelum Pensiun:** Kalau kamu sudah menuntaskan Modul 01–18, kamu **bukan lagi pemula**. Sekarang saatnya menerjemahkan seluruh fondasi Java tadi ke dunia nyata Spring Boot dan mengambil alih kemudi secara sistematis — **jangan pernah mencoba hafal semua codebase sekaligus di minggu pertama!**
-
-## 🧭 Peta Modul & Lanjutan Wajib
-Setelah modul ini, lanjutkan ke **3 Field Manual Produksi** yang saya tinggalkan khusus untuk menjaga sistem tetap hidup:
-- **[20 — Spring Boot Core, Konfigurasi & Bean Lifecycle](20-spring-boot-core-dan-konfigurasi.md)**
-- **[21 — REST API Production, JPA/Hibernate Internals & SQL Tuning](21-rest-api-jpa-hibernate-dan-sql.md)**
-- **[22 — Spring Security, Resilience & On-Call Runbook Jam 02:00 Pagi](22-security-resilience-dan-oncall-runbook.md)**
+> **👴 Pesan Senior Sebelum Pensiun:** Di titik ini, seluruh "sihir" Java Core sudah terbongkar. Di modul ini kita **merakit 1 fitur REST API Spring Boot lengkap dari nol sampai jalan** (supaya kamu melihat bagaimana Modul 01–18 menyatu!), lalu saya tinggalkan **rencana 30-60-90 hari** dan **daftar pertanyaan KT wajib** sebelum saya pensiun.
 
 ---
 
-## 1. Peta Lengkap: Fondasi Java → Spring Boot Production
+## 1. Melihat 1 Fitur Spring Boot Utuh (Dari Request Masuk sampai DB!)
 
-| Fitur Spring Boot | Kamu Sudah Menguasainya di... |
-| :--- | :--- |
-| IoC Container, `@Service`, `@Bean`, Constructor Injection | Modul 02, 16 (Mini DI Container!), 18 |
-| `@RestController` & `record` DTO | Modul 04 (Generics), 10 (`record`/`sealed`), 17 |
-| `@Valid` & `@RestControllerAdvice` (`ProblemDetail`) | Modul 02 (`RuntimeException`), 17 (Mini Validator!) |
-| `@Transactional` & HikariCP | Modul 14 (JDBC, Pool, ACID, Lost Update), 16 (AOP Proxy!) |
-| Spring Data JPA (`JpaRepository<T, ID>`) | Modul 04, 03 (`Optional`), 05 (`equals`/`hashCode`), 21 |
-| `@Async`, `@Scheduled`, Virtual Threads | Modul 15 (ThreadPool, `CompletableFuture`, Lock Ordering) |
-| SLF4J + Logback + MDC `traceId` | Modul 13 (Structured JSON log & PII masking) |
-| Starters, BOM, dependency conflict | Modul 11 (Maven & Gradle) |
-| `@WebMvcTest`, `@DataJpaTest` + Testcontainers | Modul 12 (AAA, Regression Test, `Clock` injection) |
-| Spring Security Filter Chain & JWT/RBAC | Modul 06 (Lambda DSL), 17 (Servlet Filter), 22 |
+```java
+// 1. DTO (Modul 10 `record` + Modul 17 `@Valid`) — JANGAN expose @Entity langsung!
+public record CreateOrderRequest(
+    @NotBlank String sku,
+    @Min(1) int qty
+) {}
+
+public record OrderResponse(Long id, String sku, int qty, String status, Instant createdAt) {}
+
+// 2. Controller TIPIS (hanya HTTP, validasi, & status code — nol business logic!)
+@RestController
+@RequestMapping("/api/v1/orders")
+public class OrderController {
+    private final OrderService orderService;
+
+    public OrderController(OrderService orderService) { // Constructor Injection (Modul 16)!
+        this.orderService = orderService;
+    }
+
+    @PostMapping
+    public ResponseEntity<OrderResponse> create(@Valid @RequestBody CreateOrderRequest req) {
+        OrderResponse created = orderService.createOrder(req);
+        return ResponseEntity.status(HttpStatus.CREATED).body(created);
+    }
+}
+
+// 3. Service (Aturan bisnis + batas @Transactional + Clock injection!)
+@Service
+public class OrderService {
+    private final OrderRepository orderRepository; // Interface (Modul 02 & 18 DIP)
+    private final Clock clock;                     // Anti-flaky test (Modul 08)
+
+    public OrderService(OrderRepository orderRepository, Clock clock) {
+        this.orderRepository = orderRepository;
+        this.clock = clock;
+    }
+
+    @Transactional // AOP Proxy (Modul 16) + ACID (Modul 14)
+    public OrderResponse createOrder(CreateOrderRequest req) {
+        OrderEntity entity = new OrderEntity(req.sku().strip(), req.qty(), "PENDING", Instant.now(clock));
+        OrderEntity saved = orderRepository.save(entity);
+        return new OrderResponse(saved.getId(), saved.getSku(), saved.getQty(), saved.getStatus(), saved.getCreatedAt());
+    }
+}
+
+// 4. Repository (Generics Modul 04 + Spring Data JPA)
+public interface OrderRepository extends JpaRepository<OrderEntity, Long> {
+    List<OrderEntity> findByStatusOrderByCreatedAtDesc(String status);
+}
+```
+Lihat bagaimana **semua 18 modul sebelumnya langsung menyatu** dalam ~40 baris kode kantor yang nyata!
 
 ---
 
-## 2. Rencana Pengambilan Alih 30–60–90 Hari (Supaya Percaya Diri & Aman!)
+## 2. Rencana Pengambilalihan 30–60–90 Hari
 
 ### Hari 1–30: *Read, Run, Trace, Small Safe PRs*
-- [ ] Berhasil menjalankan **semua service utama** di laptop lokal (Docker Compose PostgreSQL/Redis/Kafka) dan menjalankan test suite-nya.
-- [ ] Ikuti perjalanan **1 request kritis** (mis. `POST /checkout` atau `POST /transfer`) dari API Gateway → Controller → Service → DB → Webhook/Queue.
-- [ ] Ambil **3–5 tiket kecil** (bugfix kecil, tambah validasi, tambah unit test, refactor pesan error) untuk membiasakan diri dengan PR review & CI/CD.
-- [ ] Duduk bersama senior (*shadowing*) saat minimal 1x deploy ke staging & production + 1x sesi debugging log/Grafana.
+- [ ] Jalankan seluruh service utama di laptop lokal (Docker Compose PostgreSQL/Redis/Kafka) dan jalankan test suite-nya.
+- [ ] Trace 1 request kritis (mis. `POST /checkout`) dari Gateway → Controller → Service → DB → Webhook/Queue.
+- [ ] Selesaikan 3–5 tiket kecil (tambah validasi, perbaiki bug kecil + regression test, rapikan log).
+- [ ] Shadowing minimal 1x deploy staging/prod & 1x sesi debugging log/Grafana bersama senior.
 
 ### Hari 31–60: *Own Features End-to-End & Shadow On-Call*
-- [ ] Kerjakan **1 fitur utuh** dari desain API, migrasi Flyway, kode Service/Repository, unit + integration test, hingga deploy & monitoring setelah rilis!
-- [ ] Pelajari **top 5 insiden tersering** & runbook di [Modul 22](22-security-resilience-dan-oncall-runbook.md).
-- [ ] Jadi *on-call shadow* (ikut baca alert dan menyusun hipotesis bersama senior).
+- [ ] Kerjakan 1 fitur utuh: desain API → migrasi Flyway → kode → unit + integration test → deploy → pantau metrik.
+- [ ] Kuasai top 5 insiden & runbook di [Modul 22](22-security-resilience-dan-oncall-runbook.md).
+- [ ] Ikut *shadow on-call* bersama senior.
 
 ### Hari 61–90: *Full Ownership*
-- [ ] Pimpin 1 deployment penuh + verifikasi dashboard metrik (`error rate`, `p95 latency`, `HikariCP active`).
-- [ ] Lakukan minimal 1 perbaikan *reliability / performance* (mis. basmi 1 N+1 query, tambah index DB, pasang timeout yang hilang, atau tambah regression test).
-- [ ] Update dokumentasi arsitektur & runbook agar penerus berikutnya nanti tidak bingung!
+- [ ] Pimpin 1 deployment penuh + verifikasi 4 Golden Signals (`latency p95/p99`, `traffic`, `5xx`, `HikariCP pending`).
+- [ ] Tutup minimal 1 utang teknis (N+1 query, missing index, missing HTTP timeout, atau regression test).
 
 ---
 
-## 3. Daftar Pertanyaan Wajib Saat Sesi Knowledge Transfer (KT) dengan Senior!
-
-### A. Arsitektur, Data & Integrasi
-- [ ] Mana **3 endpoint paling kritis untuk uang/revenue** (yang kalau down 5 menit langsung bikin heboh)?
-- [ ] Di mana *source of truth* untuk saldo/order/stok? Apakah ada job rekonsiliasi harian?
-- [ ] Integrasi eksternal apa saja yang sering lemot/down, dan bagaimana fallback/retry-nya?
-- [ ] Apakah ada **bagian kode "berbahaya / jangan disentuh tanpa hati-hati"**? Kenapa?
-
-### B. Operasional, Secret & Emergency
-- [ ] Di mana semua credential/secret disimpan (Vault/AWS Secrets/GitLab CI vars)? **Pastikan akses kamu sudah aktif & teruji sebelum hari terakhir senior!**
-- [ ] Bagaimana **prosedur rollback** jika deploy production bermasalah? (Rollback image Docker? Bagaimana dengan migrasi DB Flyway?)
-- [ ] Mana dashboard Grafana/Datadog, log Loki/Kibana, alerting Slack/PagerDuty, dan query PostgreSQL favorit senior?
-- [ ] Siapa kontak PIC (vendor payment, DevOps/SRE, DBA, Product Owner) untuk eskalasi cepat?
+## 3. Pertanyaan Wajib Saat Sesi Knowledge Transfer (KT)
+- [ ] Mana 3 endpoint paling kritis terhadap uang/revenue?
+- [ ] Di mana *source of truth* saldo/order/stok & apakah ada job rekonsiliasi harian?
+- [ ] Integrasi eksternal mana yang paling sering lemot/down, dan bagaimana fallback-nya?
+- [ ] Bagian kode mana yang "sensitif / jangan diubah sembarangan" dan kenapa?
+- [ ] Di mana seluruh secret/Vault, Grafana, Loki/Kibana, PagerDuty, & **pastikan akses kamu aktif sebelum hari terakhir senior!**
+- [ ] Bagaimana **prosedur rollback cepat** jika deploy bermasalah (image Docker & migrasi Flyway)?
+- [ ] Siapa PIC eskalasi (vendor payment, DevOps/SRE, DBA, Product Owner)?
 
 ---
 
-## 4. Proyek Capstone Terakhir: Mini Wallet & Order API (Spring Boot 3.x + Java 21)
-Sebelum masuk on-call penuh, bangun 1 mini-service yang menggabungkan seluruh modul:
-1. `POST /api/v1/wallets/transfer` → `@Valid` `record` DTO + **`Idempotency-Key`** + atomic balance update SQL (uji 10 request konkuren!) + Flyway migration.
-2. Global `@RestControllerAdvice` mengembalikan RFC 9457 **`ProblemDetail`** + `X-Trace-Id` dari MDC Filter.
-3. Minimal 3 unit test (`Clock` injected) + 1 integration test **Testcontainers PostgreSQL**.
-4. `/actuator/health/liveness` & `readiness` + `Dockerfile` multi-stage build.
-
-Lanjut ke **[20-spring-boot-core-dan-konfigurasi.md](20-spring-boot-core-dan-konfigurasi.md)** →
+## 4. Lanjut ke 3 Field Manual Produksi
+- **[20 — Spring Boot Core, Konfigurasi & Lifecycle](20-spring-boot-core-dan-konfigurasi.md)**
+- **[21 — REST API, JPA/Hibernate Internals & SQL Tuning](21-rest-api-jpa-hibernate-dan-sql.md)**
+- **[22 — Spring Security, Resilience & On-Call Runbook](22-security-resilience-dan-oncall-runbook.md)**
