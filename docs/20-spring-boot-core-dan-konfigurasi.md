@@ -1,39 +1,35 @@
-# 20 — Spring Boot Core, Konfigurasi & Bean Lifecycle
+# 20 — Spring Boot Core, Konfigurasi & Bean Lifecycle (Workshop Produksi)
 
-## 🧭 Peta Modul & Prasyarat
-- **Tingkat:** 🥇 Senior Field Manual (Wajib untuk Harian Kantor)
-- **Prasyarat:** Modul 11 (Maven/Gradle), 16 (Reflection & Proxy), 19 (Bridge)
-- **Estimasi Waktu:** 3–4 jam
-- **Target Terukur:** Paham cara Spring Boot melakukan *auto-configuration*, memvalidasi config dengan `@ConfigurationProperties`, memisahkan profile `dev/staging/prod`, mengelola secret secara aman, dan mengaktifkan *graceful shutdown* agar deploy tidak memutus transaksi user.
-
-> **👴 Pesan Senior:** 40% insiden pasca-deploy di Spring Boot bukan disebabkan logika bisnis, melainkan **salah konfigurasi environment variable**, `spring.profiles.active` keliru, atau server dimatikan mendadak saat transaksi masih berjalan di tengah!
+> **Catatan Cara Baca:** Di modul ini kita bedah **bagaimana Spring Boot menyala dari baris `main()` sampai siap melayani traffic**, cara menulis config yang *fail-fast* (langsung gagal saat startup kalau env var kurang!), membedakan profile `dev/staging/prod`, serta konfigurasi produksi siap pakai.
 
 ---
 
-## 1. Bagaimana Spring Boot "Menyala" (Tanpa Sihir!)
-
-Saat `SpringApplication.run(App.class, args)` dipanggil:
-1. Membaca `application.yml` + `application-{profile}.yml` + environment variables (`ENV` menimpa YAML!).
-2. Melakukan **Component Scan** dari package class `@SpringBootApplication` ke sub-package di bawahnya (memakai Reflection — Modul 16!).
-3. Menjalankan **Auto-Configuration** (`@ConditionalOnClass`, `@ConditionalOnMissingBean`, `@ConditionalOnProperty`).
-   - *Trik debugging saat bingung kenapa sebuah bean aktif/tidak:* jalankan dengan flag **`--debug`** untuk mencetak **`CONDITIONS EVALUATION REPORT`**!
-4. Menginstansiasi & menyuntik bean singleton (Constructor Injection!) lalu menjalankan hook `@PostConstruct` / `ApplicationRunner`.
-5. Membuka port Tomcat (`server.port`) dan siap menerima traffic.
-
-### Urutan Prioritas Konfigurasi (Yang Bawah Menang!)
-1. `application.yml` (default umum di repo)
-2. `application-{profile}.yml` (mis. `application-prod.yml`)
-3. Environment variable OS / Kubernetes (`SPRING_DATASOURCE_URL`, `APP_PAYMENT_TIMEOUT_MS`)
-4. Command-line args (`--server.port=8081`)
-
-> **Konvensi Relaxed Binding:** `app.payment.base-url` di YAML otomatis dipetakan ke env var **`APP_PAYMENT_BASE_URL`**.
-
----
-
-## 2. Jangan Pakai `@Value` Tersebar! Pakai `@ConfigurationProperties` + `@Validated`
+## 1. Dari `main()` sampai Server Tomcat Menyala (5 Langkah)
 
 ```java
-// ✅ STANDAR SENIOR: type-safe, tervalidasi SAAT STARTUP (fail fast!), mudah di-mock di test!
+@SpringBootApplication              // = @Configuration + @EnableAutoConfiguration + @ComponentScan
+@ConfigurationPropertiesScan        // otomatis mendaftarkan record @ConfigurationProperties
+public class OrderApplication {
+    public static void main(String[] args) {
+        SpringApplication.run(OrderApplication.class, args);
+    }
+}
+```
+Apa yang terjadi saat dijalankan?
+1. Membaca `application.yml` → `application-{profile}.yml` → env vars OS/K8s → CLI args (prioritas meningkat!).
+2. **Component Scan** ke package `OrderApplication` **dan seluruh sub-package di bawahnya** (itulah sebabnya `OrderApplication` wajib di root package!).
+3. Menjalankan **Auto-Configuration** (cek `@ConditionalOnClass`, `@ConditionalOnMissingBean`, `@ConditionalOnProperty`). Jalankan dengan `--debug` untuk melihat alasan sebuah bean aktif atau dilewati!
+4. Membuat bean singleton (Constructor Injection!) lalu menjalankan `@PostConstruct` / `ApplicationRunner`.
+5. Membuka port Tomcat (`server.port: 8080`) dan mulai menerima HTTP request.
+
+---
+
+## 2. Cara Membuat Konfigurasi Type-Safe (`@ConfigurationProperties`)
+
+Daripada menyebar `@Value("${app.payment.api-key}")` di 8 file berbeda (rawan typo & baru error saat method dipanggil):
+
+**Langkah 1 — Buat `record` tervalidasi:**
+```java
 @Validated
 @ConfigurationProperties(prefix = "app.payment")
 public record PaymentProperties(
@@ -43,40 +39,64 @@ public record PaymentProperties(
     @DurationMin(seconds = 1) Duration readTimeout
 ) {}
 ```
-Aktifkan di `@SpringBootApplication` atau `@Configuration` dengan **`@ConfigurationPropertiesScan`**.
-- **Kenapa lebih baik daripada `@Value("${app.payment.api-key}")`?** Jika ops lupa mengisi `APP_PAYMENT_API_KEY` di Kubernetes, aplikasi **langsung menolak start dengan pesan jelas**, bukan crash jam 3 pagi saat user pertama kali bayar!
+
+**Langkah 2 — Isi di `application.yml` (relaxed binding: `base-url` ↔ `baseUrl` ↔ env `APP_PAYMENT_BASE_URL`!):**
+```yaml
+app:
+  payment:
+    base-url: ${PAYMENT_BASE_URL:https://sandbox.example.com}
+    api-key: ${PAYMENT_API_KEY}        # WAJIB diset dari env/Secret Manager!
+    connect-timeout: 3s
+    read-timeout: 5s
+```
+
+**Langkah 3 — Suntik lewat constructor seperti bean biasa:**
+```java
+@Service
+public class PaymentClient {
+    private final PaymentProperties props;
+
+    public PaymentClient(PaymentProperties props) {
+        this.props = props;
+    }
+}
+```
+Kalau ops lupa mengisi `PAYMENT_API_KEY` di Kubernetes, aplikasi **langsung menolak start dengan pesan jelas**!
 
 ---
 
-## 3. Template `application.yml` Produksi yang Sehat
+## 3. Cara Mengaktifkan Profile Lokal vs Production
+- **Lokal (`application-dev.yml`):** boleh nyalakan `DEBUG` log & `spring.jpa.show-sql: true`.
+- **Produksi (`application-prod.yml`):** jalankan dengan `SPRING_PROFILES_ACTIVE=prod` — pastikan `open-in-view: false`, `ddl-auto: validate`, `shutdown: graceful`, dan Actuator terbatas!
 
+### Template `application.yml` Produksi Siap Pakai
 ```yaml
 spring:
   application:
     name: order-service
   threads:
     virtual:
-      enabled: true               # Java 21 Virtual Threads!
+      enabled: true                  # Java 21 Virtual Threads
   lifecycle:
-    timeout-per-shutdown-phase: 25s
+    timeout-per-shutdown-phase: 25s  # K8s terminationGracePeriodSeconds harus > 25s (mis. 30s)!
   datasource:
     url: ${DB_URL}
     username: ${DB_USERNAME}
-    password: ${DB_PASSWORD}      # WAJIB dari env/Secret Manager, HARAM di-commit ke Git!
+    password: ${DB_PASSWORD}
     hikari:
       maximum-pool-size: ${DB_POOL_SIZE:10}
       connection-timeout: 5000
       leak-detection-threshold: 10000
   jpa:
-    open-in-view: false           # WAJIB false! Cegah query DB diam-diam saat JSON serialize
+    open-in-view: false
     hibernate:
-      ddl-auto: validate          # WAJIB validate di prod! Migrasi pakai Flyway!
+      ddl-auto: validate             # WAJIB validate! Perubahan skema hanya via Flyway!
   flyway:
     enabled: true
 
 server:
   port: 8080
-  shutdown: graceful              # Selesaikan request yang sedang jalan sebelum pod mati!
+  shutdown: graceful                 # selesaikan request yang sedang berjalan sebelum pod mati!
   tomcat:
     connection-timeout: 5s
 
@@ -84,35 +104,32 @@ management:
   endpoints:
     web:
       exposure:
-        include: health,info,prometheus   # JANGAN expose `env`, `heapdump`, `beans` ke publik!
+        include: health,info,prometheus  # HARAM expose `env`, `heapdump`, `beans` ke publik!
   endpoint:
     health:
       probes:
-        enabled: true             # aktifkan /actuator/health/liveness & /readiness
+        enabled: true                # /actuator/health/liveness & /readiness
 ```
 
 ---
 
-## 4. 💀 War Stories Konfigurasi Spring Boot
-
-### War Story #1 — Pod Restart Memutus Ratusan Transaksi Setiap Kali Deploy!
-- **Root Cause:** `server.shutdown` masih default `immediate`! Begitu Kubernetes mengirim `SIGTERM`, Tomcat langsung membunuh thread request yang sedang memproses pembayaran.
-- **Fix:** Set `server.shutdown: graceful` + `spring.lifecycle.timeout-per-shutdown-phase: 25s` dan pastikan Kubernetes `terminationGracePeriodSeconds: 30` (> 25s!).
-
-### War Story #2 — Secret & Config Bocor Lewat `/actuator/env`!
-- **Root Cause:** Developer menyetel `management.endpoints.web.exposure.include: "*"` saat debugging lalu lupa menghapusnya di production. Siapa pun dari internet bisa mengunduh heap dump (`heapdump`) & environment app!
-- **Fix:** Hanya expose `health,info,prometheus` (dan idealnya di port internal `management.server.port: 9090` yang tidak dibuka ke Ingress publik!).
-
-### War Story #3 — `@SpringBootApplication` Gagal Menemukan `@Service`
-- **Root Cause:** `Application.java` ada di `com.kantor.order.app`, sementara `OrderService` ada di `com.kantor.order.service` (saudara, bukan sub-package!).
-- **Fix:** Selalu taruh class `@SpringBootApplication` di **root package** (`com.kantor.order`).
+## 4. Bean Scope (Kenapa Default Selalu `singleton`?)
+- **`singleton` (default):** 1 instance untuk seluruh aplikasi → **wajib stateless!**
+- **`prototype`:** instance baru setiap kali diminta (jarang dipakai di web backend).
+- **`request` / `session`:** 1 instance per HTTP request/session (biasanya cukup pakai variabel lokal atau `MDC`).
 
 ---
 
-## 5. Checklist Kesiapan Modul 20
-- [ ] Saya selalu memakai `@ConfigurationProperties` (`record` + `@Validated`) daripada `@Value` tersebar.
-- [ ] Saya tahu cara debugging auto-config memakai `--debug`.
-- [ ] Saya tidak pernah menaruh secret di Git atau meng-expose `/actuator/*` ke publik.
-- [ ] `open-in-view: false`, `ddl-auto: validate`, dan `shutdown: graceful` selalu aktif di production.
+## 5. Catatan Senior: 3 War Stories Konfigurasi
+1. **Deploy memutus transaksi user:** `server.shutdown` masih `immediate` → selalu aktifkan `graceful`!
+2. **Secret bocor lewat `/actuator/env` / `/actuator/heapdump`:** Jangan pernah set `exposure.include: "*"`!
+3. **`@SpringBootApplication` salah taruh package:** Letakkan di root package (`com.kantor.order`), bukan di `com.kantor.order.config`.
+
+---
+
+## 📏 Rubrik Penilaian Mandiri
+- **🥉 Bronze:** Bisa membaca urutan prioritas `application.yml` vs profile vs env var.
+- **🥈 Silver:** Bisa membuat `@ConfigurationProperties` `record` + `@Validated` dan menggunakan `--debug`.
+- **🥇 Gold:** Paham `graceful shutdown`, keamanan `/actuator`, `open-in-view: false`, dan `ddl-auto: validate`.
 
 Lanjut ke **[21-rest-api-jpa-hibernate-dan-sql.md](21-rest-api-jpa-hibernate-dan-sql.md)** →
