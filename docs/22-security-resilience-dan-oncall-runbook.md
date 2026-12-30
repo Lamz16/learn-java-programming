@@ -1,21 +1,75 @@
-# 22 — Spring Security, Resilience & On-Call Runbook Jam 02:00 Pagi
+# 22 — Spring Security, Resilience, Docker & On-Call Runbook Jam 02:00 Pagi
 
-## 🧭 Peta Modul & Prasyarat
-- **Tingkat:** 🥇 Senior / Expert Field Manual (Pegangan Jaga On-Call!)
-- **Prasyarat:** Modul 13 (Logging/MDC), 14 (DB), 15 (Threads), 17 (HTTP), 20–21
-- **Puzzle Pendamping:** [ProductionReliabilityPuzzle.java](../src/main/java/org/lamz/puzzles/m20_production/ProductionReliabilityPuzzle.java) (`TokenBucketRateLimiter`)
-- **Estimasi Waktu:** 4 jam + **simpan sebagai buku saku saat jaga on-call!**
+> **Catatan Cara Baca:** Modul penutup sekaligus **buku saku jaga on-call**: belajar membuat **`TokenBucketRateLimiter`** dari nol (matching puzzle!), memahami konfigurasi **Spring Security 6+**, 5 celah keamanan API paling fatal, Dockerfile produksi, dan **playbook triage jam 02:00 pagi**!
 
 ---
 
-## 1. Spring Security & 5 Celah Keamanan API Paling Sering Terjadi
+## 1. Walkthrough: Membangun **`TokenBucketRateLimiter`** (Cara Kerja Rate Limiting!)
 
-### Template `SecurityFilterChain` Stateless JWT (Spring Security 6+)
+Bayangkan sebuah **ember** yang mampu menampung maksimal `capacity` (mis. `2`) koin/token:
+- Setiap request masuk butuh mengambil **1 koin**.
+- Jika ember ada `>= 1` koin → kurangi 1, izinkan request (**`true`**, HTTP `200`).
+- Jika ember kosong → tolak request (**`false`**, HTTP `429 Too Many Requests` + `Retry-After`).
+- Setiap `refillInterval` berlalu (mis. 10 detik), ember **diisi ulang** (tidak pernah melebihi `capacity`!).
+
+**Implementasi deterministik (pakai `Clock` — tanpa `Thread.sleep()`!):**
+```java
+public static final class TokenBucketRateLimiter {
+    private final int capacity;
+    private final Duration refillInterval;
+    private final Clock clock;
+    private int tokens;
+    private Instant lastRefillAt;
+
+    public TokenBucketRateLimiter(int capacity, Duration refillInterval, Clock clock) {
+        if (capacity <= 0) throw new IllegalArgumentException("capacity harus > 0: " + capacity);
+        if (refillInterval == null || refillInterval.isZero() || refillInterval.isNegative()) {
+            throw new IllegalArgumentException("refillInterval harus positif");
+        }
+        this.capacity = capacity;
+        this.refillInterval = refillInterval;
+        this.clock = Objects.requireNonNull(clock, "clock wajib diisi");
+        this.tokens = capacity;             // mulai penuh!
+        this.lastRefillAt = clock.instant();
+    }
+
+    public synchronized boolean tryAcquire() {
+        refillIfDue();
+        if (tokens > 0) {
+            tokens--;
+            return true;
+        }
+        return false;
+    }
+
+    private void refillIfDue() {
+        Instant now = clock.instant();
+        Duration elapsed = Duration.between(lastRefillAt, now);
+        long intervalsPassed = elapsed.toNanos() / refillInterval.toNanos();
+        if (intervalsPassed > 0) {
+            tokens = (int) Math.min(capacity, (long) tokens + intervalsPassed);
+            // Geser lastRefillAt sesuai kelipatan penuh agar sisa waktu tidak terbuang!
+            lastRefillAt = lastRefillAt.plus(refillInterval.multipliedBy(intervalsPassed));
+        }
+    }
+}
+```
+Trace test: `capacity = 2`, `refillInterval = 10s`:
+- `t=0s`: ambil 1 (`tokens=1`, `true`) → ambil 2 (`tokens=0`, `true`) → ambil 3 (`false`!).
+- `t=5s`: `5s / 10s = 0` interval → belum refill → `false`!
+- `t=10s`: `10s / 10s = 1` interval → `tokens` naik jadi `1` → `tryAcquire()` = **`true`**, `tokens` jadi `0` → panggil lagi **`false`**!
+
+*(Di produksi multi-pod Kubernetes, state bucket disimpan di **Redis** memakai library seperti Bucket4j atau Lua script atomic!)*
+
+---
+
+## 2. Spring Security 6+ Stateless JWT & 5 Celah API Paling Fatal
+
 ```java
 @Bean
 SecurityFilterChain securityFilterChain(HttpSecurity http) throws Exception {
     return http
-        .csrf(csrf -> csrf.disable()) // aman HANYA untuk API stateless berbasis Bearer JWT (bukan cookie session!)
+        .csrf(csrf -> csrf.disable()) // aman HANYA untuk API stateless Bearer JWT (bukan cookie session!)
         .sessionManagement(sm -> sm.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
         .authorizeHttpRequests(auth -> auth
             .requestMatchers("/actuator/health/**", "/api/v1/auth/**").permitAll()
@@ -26,31 +80,18 @@ SecurityFilterChain securityFilterChain(HttpSecurity http) throws Exception {
         .build();
 }
 ```
-
-### 5 Celah Wajib Audit di Setiap PR!
-1. **BOLA / IDOR (OWASP API #1 — Paling Sering Terjadi!):** Endpoint `GET /api/v1/orders/{orderId}` mengecek user sudah login (`@Authenticated`), tapi **lupa mengecek `order.userId == currentUser.id`!** User A tinggal mengganti ID di URL untuk membaca order User B!
-   - **Fix:** Selalu filter kepemilikan di query repository: `findByIdAndUserId(orderId, currentUserId)`.
-2. **Mass Assignment:** Meng-bind `@RequestBody OrderEntity` langsung ke DB sehingga user bisa mengirim JSON `{"role":"ADMIN"}` atau `{"price":1}`! **Selalu pakai `record` DTO** yang hanya berisi field yang diizinkan.
-3. **Password Hashing:** Wajib **BCrypt** atau **Argon2** (`PasswordEncoder`). **Haram** MD5 / SHA-1 / SHA-256 polos!
-4. **JWT Traps:** Selalu validasi `exp`, `iss`, `aud`, **algoritma eksplisit** (tolak `alg: none`!), simpan secret di Vault/KMS (bukan di Git), dan masa berlaku access token pendek (15 menit) + refresh token rotation.
-5. **CORS:** Jangan kombinasi `allowedOrigins("*")` + `allowCredentials(true)`. Daftarkan origin frontend secara eksplisit!
+**Checklist Keamanan Wajib di Setiap PR:**
+1. **BOLA / IDOR (OWASP API #1):** Pastikan bukan cuma *sudah login*, tapi **pemilik datanya benar** (`findByIdAndUserId(orderId, currentUserId)`!).
+2. **Mass Assignment:** Jangan bind `@RequestBody` langsung ke `@Entity` — selalu pakai `record` DTO.
+3. **Password Hashing:** Wajib **BCrypt** / **Argon2** (`PasswordEncoder`), haram MD5/SHA-256 polos.
+4. **JWT:** Validasi `exp`, `iss`, `aud`, **algoritma eksplisit**, access token pendek (~15 menit) + refresh token rotation.
+5. **CORS:** Haram kombinasi `allowedOrigins("*")` + `allowCredentials(true)`.
 
 ---
 
-## 2. Distributed Resilience (Agar 1 Service Mati Tidak Menyeret Semua!)
+## 3. Resilience Stack & Docker Multi-Stage Produksi
 
-| Pertahanan | Tujuan | Standar Praktis |
-| :--- | :--- | :--- |
-| **Timeouts** | Cegah thread menggantung selamanya | Connect 2–3s, Read 3–5s, DB query timeout 5–10s |
-| **Rate Limiting** | Lindungi API dari bot/spike traffic | Token Bucket per user/IP (Redis / Bucket4j) → balas `429` + `Retry-After` |
-| **Retry** | Pulihkan gangguan jaringan sesaat | Hanya untuk **idempotent**, maks 2–3x, **exponential backoff + jitter** |
-| **Circuit Breaker** | Berhenti memukul upstream yang sedang down | Resilience4j (trip saat error rate > 50%) → fail fast / fallback |
-| **Bulkhead** | Isolasi pool agar 1 partner lambat tak memakan semua thread | Executor/semaphore terpisah per partner eksternal |
-| **Transactional Outbox** | Pastikan event DB ↔ Kafka tidak pernah hilang | Simpan event di tabel DB dalam transaksi yang sama (Modul 18!) |
-
----
-
-## 3. Docker Multi-Stage & Metrik Penting di Grafana
+**Lapisan pertahanan:** Timeouts (connect 2–3s, read 3–5s) → Rate Limiter → Retry (hanya idempotent, backoff + jitter) → Circuit Breaker (Resilience4j) → Bulkhead → Transactional Outbox.
 
 ```dockerfile
 FROM eclipse-temurin:21-jdk-alpine AS build
@@ -60,44 +101,40 @@ RUN ./gradlew bootJar -x test --no-daemon
 
 FROM eclipse-temurin:21-jre-alpine
 RUN addgroup -S app && adduser -S app -G app
-USER app                                          # JANGAN jalankan sebagai root!
+USER app
 WORKDIR /app
 COPY --from=build /app/build/libs/*.jar app.jar
 ENTRYPOINT ["java", "-XX:MaxRAMPercentage=75.0", "-Duser.timezone=UTC", "-jar", "app.jar"]
 ```
-*(Perhatikan **`-XX:MaxRAMPercentage=75.0`**! Tanpa ini atau dengan `-Xmx` terlalu besar, JVM mengabaikan sisa memori non-heap seperti Metaspace/thread stack/direct buffer dan pod kena `OOMKilled`!)*
 
-**4 Golden Signals wajib dipantau di Grafana:**
-1. **Latency** (`p95`, `p99` — jangan hanya rata-rata!)
-2. **Traffic** (RPS per endpoint)
-3. **Errors** (`5xx` rate — pisahkan dari `4xx`!)
-4. **Saturation** (CPU, Heap/GC pause, **`hikaricp_connections_pending` > 0** = bahaya!)
+**4 Golden Signals di Grafana:** `Latency (p95/p99)`, `Traffic (RPS)`, `Errors (5xx rate)`, `Saturation (CPU, Heap/GC, hikaricp_connections_pending > 0)`.
 
 ---
 
-## 4. 🚨 Real On-Call Runbook Jam 02:00 Pagi (Simpan & Cetak!)
+## 4. 🚨 On-Call Runbook Jam 02:00 Pagi (*Stop the Bleeding First!*)
 
-**Aturan Pertama Saat Alert Bunyi:** *Stop the bleeding first, investigate root cause second!*
-
-| Gejala / Alert | Langkah Triage 5 Menit Pertama | Tindakan Cepat / Mitigasi |
+| Gejala / Alert | Triage 5 Menit Pertama | Mitigasi Cepat |
 | :--- | :--- | :--- |
-| **Spike `5xx` tepat setelah deploy** | Cek waktu mulai error vs timestamp rilis CI/CD + `X-Trace-Id` log terbaru | **Rollback image Docker immediately!** Jangan debug live di prod sambil user gagal bayar. |
-| **`HikariPool - Connection is not available`** | Cek `hikaricp_connections_active`, `pending`, dan query **`pg_stat_activity`** | Cari transaksi `idle in transaction` atau query macet; jika darurat & terkonfirmasi non-destruktif, terminate PID blocking (`pg_terminate_backend`) & cek apakah ada HTTP call lambat di dalam `@Transactional`. |
-| **Pod `OOMKilled` (Exit Code 137)** | Cek grafik Heap vs container memory limit + apakah ada job/export/upload besar saat kejadian | Naikkan memory limit sementara agar service stabil, cek `-XX:MaxRAMPercentage=75.0`, cari `findAll()`, unbounded `Map` cache, atau byte array file besar. |
-| **CPU 100% & Latency Melonjak** | Cek endpoint teratas di Grafana + `EXPLAIN ANALYZE` query + ambil `jcmd <PID> Thread.print` | Cari `Seq Scan` DB, regex ReDoS, infinite loop, GC thrashing, atau `ArrayList.contains()` O(n²). |
-| **Webhook Payment Banjir / Duplikat** | Cek apakah status order tetap konsisten (idempotency aktif?) | Aktifkan rate limit sementara di gateway, pastikan endpoint membalas `200 OK` cepat & proses async via queue/outbox. |
-| **User Komplain Saldo Terdebet 2x** | Cek tabel `idempotency_keys` & `wallet_ledger` untuk `orderId`/`userId` tersebut | **Jangan edit angka saldo manual tanpa jejak!** Buat *reversal/refund ledger entry* baru + tulis post-mortem + regression test! |
+| **`5xx` melonjak tepat pasca deploy** | Bandingkan waktu mulai alert vs timestamp deploy CI/CD + cek log `X-Trace-Id` | **Rollback image Docker segera!** Investigasi belakangan di staging. |
+| **`HikariPool - Connection is not available`** | Cek `hikaricp_connections_active`, `pending`, dan **`pg_stat_activity`** | Temukan query macet / `idle in transaction`; cek apakah ada HTTP call lambat di dalam `@Transactional`. |
+| **Pod `OOMKilled` (exit code `137`)** | Cek grafik Heap vs limit container + job/export besar saat kejadian | Cek `-XX:MaxRAMPercentage=75.0`, cari `findAll()`, unbounded `Map` cache, atau byte array file besar. |
+| **CPU 100% & Latency Tinggi** | Cek endpoint teratas + `EXPLAIN ANALYZE` + `jcmd <PID> Thread.print` | Cari `Seq Scan`, regex ReDoS, loop `O(n²)`, atau GC thrashing. |
+| **Saldo Terdebet 2x** | Cek tabel `idempotency_keys` & `wallet_ledger` | **Jangan edit saldo manual!** Buat *reversal ledger entry* baru + post-mortem + regression test! |
 
-### Template Post-Mortem (Blameless!)
-Setelah insiden selesai, selalu tulis 1 halaman singkat:
-1. **Ringkasan & Dampak** (jam mulai–selesai, berapa user/transaksi terdampak)
-2. **Timeline** (alert masuk → aksi → pulih)
-3. **Root Cause (5 Whys)**
-4. **Action Items** (regression test, alert baru, timeout/index/config fix, PIC & deadline!)
+**Post-Mortem Blameless (1 halaman pasca-insiden):** Ringkasan & dampak → Timeline → Root Cause (*5 Whys*) → Action Items (regression test, timeout/index/alert, PIC & deadline).
 
 ---
 
-## 👴 Pesan Penutup dari Senior
-> Kamu tidak harus tahu segalanya hari ini. Tidak ada engineer senior yang tidak pernah bikin bug di production — bedanya, senior yang baik **memasang jaring pengaman** (validasi, timeout, transaksi atomic, idempotency, unit test, log terstruktur, rollback cepat), **tenang saat jam 02:00 pagi**, dan **memastikan bug yang sama tidak pernah terjadi dua kali**.
+## 5. Puzzle Coding (Bagian Modul 22): [ProductionReliabilityPuzzle.java](../src/main/java/org/lamz/puzzles/m20_production/ProductionReliabilityPuzzle.java)
+Jalankan test: `.\gradlew.bat test --tests "org.lamz.puzzles.m20_production.ProductionReliabilityPuzzleTest"`
+
+| Tingkat | Bagian | Hint |
+| :---: | :--- | :--- |
+| 🟡 | `TokenBucketRateLimiter` | <details><summary>💡 Hint</summary>Lihat walkthrough lengkap &amp; trace di Bagian 1!</details> |
+
+---
+
+## 👴 Penutup dari Senior
+> Kamu sekarang punya **peta lengkap dari `public static void main` sampai jaga on-call jam 02:00 pagi**. Kerjakan puzzle-nya satu per satu, jangan lewatkan warm-up, selalu tulis pesan error & test yang jelas, dan catat setiap insiden nyata sebagai pelajaran permanen.
 >
 > Sistem ini sekarang di tanganmu. Jaga baik-baik! 🚀
