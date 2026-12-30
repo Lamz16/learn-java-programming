@@ -1,17 +1,13 @@
-# 21 — REST API Production, JPA/Hibernate Internals & SQL Tuning
+# 21 — REST API Production, JPA/Hibernate Internals & SQL Tuning (Workshop)
 
-## 🧭 Peta Modul & Prasyarat
-- **Tingkat:** 🥇 Senior Field Manual (Inti Keseharian Backend!)
-- **Prasyarat:** Modul 10 (`record`), 14 (JDBC & Locking), 20 (Spring Boot Core)
-- **Puzzle Pendamping:** [ProductionReliabilityPuzzle.java](../src/main/java/org/lamz/puzzles/m20_production/ProductionReliabilityPuzzle.java) · **Test:** [ProductionReliabilityPuzzleTest.java](../src/test/java/org/lamz/puzzles/m20_production/ProductionReliabilityPuzzleTest.java)
-- **Estimasi Waktu:** 5–6 jam
-- **Target Terukur:** Merancang REST API tahan retry (*Idempotency-Key*, RFC 9457 `ProblemDetail`, **Cursor/Keyset Pagination**), memahami internal Hibernate (*dirty checking*, *N+1 query*, *LazyInitializationException*), menjalankan **Flyway zero-downtime migration**, dan membaca **`EXPLAIN ANALYZE`**.
+> **Catatan Cara Baca:** Di modul ini kita **membangun mekanisme keandalan produksi langkah demi langkah** (sesuai puzzle [ProductionReliabilityPuzzle.java](../src/main/java/org/lamz/puzzles/m20_production/ProductionReliabilityPuzzle.java)!), ditambah cara nyata mendeteksi/membasmi **N+1 Query** Hibernate, **Flyway zero-downtime migration**, dan membaca **`EXPLAIN ANALYZE`**.
+>
+> **Puzzle Coding:** [ProductionReliabilityPuzzle.java](../src/main/java/org/lamz/puzzles/m20_production/ProductionReliabilityPuzzle.java) · **Test:** [ProductionReliabilityPuzzleTest.java](../src/test/java/org/lamz/puzzles/m20_production/ProductionReliabilityPuzzleTest.java)
 
 ---
 
-## 1. Standar Error REST API: RFC 9457 `ProblemDetail` (`@RestControllerAdvice`)
+## 1. Error Handling Seragam: RFC 9457 `ProblemDetail` (`@RestControllerAdvice`)
 
-Spring Boot 3+ mendukung standar `ProblemDetail` secara bawaan agar seluruh service punya format error seragam:
 ```java
 @RestControllerAdvice
 public class GlobalExceptionHandler {
@@ -19,16 +15,16 @@ public class GlobalExceptionHandler {
 
     @ExceptionHandler(BusinessException.class)
     public ProblemDetail handleBusiness(BusinessException ex) {
-        log.warn("business rule rejected code={} msg={}", ex.getErrorCode(), ex.getMessage());
+        log.warn("business error code={} msg={}", ex.getErrorCode(), ex.getMessage());
         var pd = ProblemDetail.forStatusAndDetail(HttpStatus.UNPROCESSABLE_ENTITY, ex.getMessage());
         pd.setProperty("errorCode", ex.getErrorCode());
         pd.setProperty("traceId", MDC.get("traceId"));
         return pd;
     }
 
-    @ExceptionHandler(Exception.class) // JARING PENGAMAN TERAKHIR: jangan bocorkan stack trace ke client!
+    @ExceptionHandler(Exception.class)
     public ProblemDetail handleUnexpected(Exception ex) {
-        log.error("unhandled exception", ex);
+        log.error("unhandled exception", ex); // JANGAN bocorkan stack trace ke JSON client!
         var pd = ProblemDetail.forStatusAndDetail(HttpStatus.INTERNAL_SERVER_ERROR, "Terjadi gangguan sistem");
         pd.setProperty("traceId", MDC.get("traceId"));
         return pd;
@@ -38,91 +34,85 @@ public class GlobalExceptionHandler {
 
 ---
 
-## 2. Idempotency-Key (Wajib untuk Endpoint Pembayaran / Order!)
+## 2. Walkthrough: Membangun **`IdempotencyGuard`** (Anti Double-Charge!)
 
-**Masalah:** User menekan tombol **"Bayar"** di HP saat sinyal putus-nyambung. Request pertama sudah berhasil mendebet saldo, tapi response hilang di jalan → aplikasi mobile melakukan retry dengan `POST /transfer` yang sama → **saldo terdebet 2x!**
+**Masalah:** Client menekan "Bayar", server memproses sukses, jaringan putus sebelum response sampai → client retry dengan `Idempotency-Key` yang sama!
 
-**Solusi Senior:**
-1. Client mengirim header **`Idempotency-Key: <uuid>`** (unik per aksi tombol Bayar).
-2. Buat tabel DB dengan **`UNIQUE(idempotency_key)`** + simpan `request_hash` (SHA-256 payload)!
-3. Saat request masuk:
-   - Key belum ada → proses & simpan `(key, request_hash, response)`.
-   - Key sudah ada & `request_hash` **sama** → kembalikan **response yang sama** tanpa mendebet ulang!
-   - Key sudah ada & `request_hash` **berbeda** → tolak dengan **`409 Conflict`** (client nakal/bug memakai ulang key untuk nominal berbeda!).
+**Mekanisme langkah demi langkah (persis isi puzzle!):**
+1. Buat `private record Entry<T>(String payloadHash, T response) {}` dan `private final Map<String, Entry<T>> store = new HashMap<>();`.
+2. Validasi `key` dan `payloadHash` tidak null/blank (lempar `IllegalArgumentException`!).
+3. Cek apakah `store.containsKey(key)`:
+   - **Sudah ada & `existing.payloadHash().equals(payloadHash)`** → **kembalikan `existing.response()`** (TANPA memanggil `action.get()` lagi!).
+   - **Sudah ada & `payloadHash` BERBEDA** → **lempar `new IdempotencyConflictException(...)`** (di Spring API dipetakan ke **`409 Conflict`**!).
+4. Belum ada → jalankan `T result = action.get();`, simpan `store.put(key, new Entry<>(payloadHash, result));`, lalu return `result`!
+
+*(Di produksi nyata, `Map` diganti tabel PostgreSQL dengan **`UNIQUE(idempotency_key)`** agar aman lintas banyak pod Kubernetes!)*
 
 ---
 
-## 3. Pagination: `OFFSET` Lambat vs **Keyset / Cursor Pagination**!
+## 3. Walkthrough: Membangun **`KeysetPaginator`** (Pagination Cepat Tanpa `OFFSET`!)
 
+**Kenapa `OFFSET 500000` lambat?** PostgreSQL tetap membaca & membuang 500.000 baris pertama setiap halaman diminta!
+
+**Mekanisme Cursor Pagination (`limit + 1` trick — tanpa `COUNT(*)`!):**
+1. Validasi `limit >= 1`.
+2. Urutkan `allRows` berdasarkan `id` **descending** (`Comparator.comparingLong(OrderRow::id).reversed()`).
+3. Jika `afterCursorId != null`, filter hanya baris dengan **`row.id() < afterCursorId`**.
+4. Ambil maksimal **`limit + 1`** baris!
+5. Cek ukuran hasil:
+   - Jika `fetched.size() > limit`: ada halaman berikutnya! Potong jadi **`fetched.subList(0, limit)`** (`List.copyOf(...)`), set `hasNext = true`, dan `nextCursorId = items.getLast().id()`.
+   - Jika `fetched.size() <= limit`: ini halaman terakhir! `hasNext = false`, `nextCursorId = null`.
+
+SQL aslinya di PostgreSQL (super cepat < 2 ms dengan index `(created_at DESC, id DESC)`):
 ```sql
--- ❌ OFFSET besar: PostgreSQL tetap membaca & membuang 500.000 baris pertama!
-SELECT * FROM orders ORDER BY created_at DESC, id DESC LIMIT 20 OFFSET 500000;
-
--- ✅ Keyset / Cursor Pagination: langsung lompat via index dalam < 2 ms!
 SELECT * FROM orders
 WHERE (created_at, id) < (:lastCreatedAt, :lastId)
 ORDER BY created_at DESC, id DESC
-LIMIT 21; -- trik senior: ambil limit + 1 untuk tahu `hasNext` tanpa COUNT(*) mahal!
+LIMIT :limitPlusOne;
 ```
-*(Gunakan `Slice<T>` atau Cursor response untuk feed/mobile/export besar; hindari `COUNT(*)` penuh di tabel puluhan juta baris!)*
 
 ---
 
-## 4. Hibernate / JPA Internals yang Wajib Kamu Paham
+## 4. JPA / Hibernate Internals (Cara Mengenali & Memperbaiki Bugnya!)
 
-### A. *Dirty Checking* (Kenapa Entity Berubah Tanpa Memanggil `save()`!)
-Di dalam `@Transactional`, Hibernate menyimpan snapshot semua `@Entity` yang di-load (*Managed state*). Saat commit, Hibernate membandingkan snapshot vs nilai terbaru dan otomatis mengirim `UPDATE` jika ada perubahan!
-- **Tip performa:** Untuk endpoint **hanya baca**, selalu tambahkan **`@Transactional(readOnly = true)`** → mematikan overhead snapshot dirty checking (+ memungkinkan routing ke DB read-replica!).
+### A. *Dirty Checking*
+Di dalam `@Transactional`, Hibernate membandingkan snapshot `@Entity` saat di-load vs saat commit lalu otomatis menjalankan `UPDATE` tanpa memanggil `save()`. Untuk endpoint baca saja, pakai **`@Transactional(readOnly = true)`** agar snapshot dimatikan!
 
-### B. **N+1 Query Problem** (Pembunuh Performa #1 di Spring Data JPA!)
-- **Gejala:** Endpoint `GET /orders` (20 order) menjalankan **1 query** ambil orders + **20 query** terpisah ambil `order.getItems()` = **21 round-trip ke DB!** (Di 1.000 order = **1.001 query!**).
-- **Deteksi:** Aktifkan di local/dev: `spring.jpa.properties.hibernate.generate_statistics=true` (atau library `datasource-proxy` / QuickPerf di test!).
-- **3 Solusi:**
-  1. **`JOIN FETCH` JPQL:** `SELECT DISTINCT o FROM Order o LEFT JOIN FETCH o.items WHERE o.userId = :uid`
-  2. **`@EntityGraph(attributePaths = "items")`**
-  3. **DTO Projection Query** (paling cepat & hemat RAM untuk read-only list!)
-- *(Hati-hati `JOIN FETCH` + pagination `Pageable`: Hibernate bisa melakukan pagination **di memory JVM** — warning `HHH90003004: firstResult/maxResults specified with collection fetch`! Solusi: ambil ID page dulu, lalu fetch detail dengan `WHERE o.id IN (:ids)`!)*
+### B. **N+1 Query Problem** — Cara Deteksi & 3 Perbaikan
+- **Masalah:** Mengambil 20 order (1 query) lalu loop `order.getItems()` (20 query terpisah) = **21 query!**
+- **Deteksi:** Set `spring.jpa.properties.hibernate.generate_statistics=true` di dev atau pakai test counter query.
+- **3 Perbaikan:**
+  1. `SELECT DISTINCT o FROM Order o LEFT JOIN FETCH o.items WHERE o.userId = :uid`
+  2. `@EntityGraph(attributePaths = "items")`
+  3. **DTO Projection Query** (`SELECT new ...OrderSummaryDto(o.id, o.total) FROM Order o ...`) — paling hemat RAM!
+- **Jebakan `HHH90003004`:** Jangan gabungkan `JOIN FETCH` koleksi (`@OneToMany`) langsung dengan `Pageable`! Hibernate akan menarik semua baris ke RAM untuk di-paginate. **Solusi:** Query 1 ambil `List<Long> pageIds` (ter-paginate di SQL), Query 2 ambil detail `WHERE o.id IN (:pageIds)`!
 
 ### C. `LazyInitializationException`
-Muncul saat kode mencoba mengakses relasi `LAZY` **di luar** `@Transactional` (mis. di Controller saat map ke DTO).
-- **❌ Solusi buruk:** Menyalakan `spring.jpa.open-in-view=true` atau mengubah semua `@OneToMany` menjadi `FetchType.EAGER`.
-- **✅ Solusi benar:** Map Entity → `record` DTO **di dalam Service** memakai query yang memang mengambil relasi yang dibutuhkan (`JOIN FETCH` / DTO projection)!
+Terjadi saat akses relasi `LAZY` di luar `@Transactional` (mis. di Controller). **Jangan** nyalakan `open-in-view=true` atau `FetchType.EAGER` — map Entity → `record` DTO **di dalam Service** dengan query yang lengkap!
 
 ---
 
-## 5. Flyway Zero-Downtime Migration (*Expand & Contract*)
+## 5. Flyway Zero-Downtime & Membaca `EXPLAIN ANALYZE`
 
-**Dilarang keras** `ddl-auto=update` di production! Gunakan file SQL berurutan: `V1__init.sql`, `V2__add_idempotency_key.sql`.
-
-**Aturan PostgreSQL saat tabel sudah jutaan baris:**
-- **Jangan pernah `rename` / `drop` kolom dalam 1 rilis** saat pod lama masih berjalan (rolling update → pod lama langsung crash `column does not exist`!).
-- Pakai pola **Expand → Migrate → Contract**:
-  1. Rilis 1: Tambah kolom baru (nullable!).
-  2. Rilis 2: Tulis ke kolom lama + baru, backfill data lama bertahap.
-  3. Rilis 3: Baca dari kolom baru.
-  4. Rilis 4: Baru hapus kolom lama!
-- **Tambahkan index di tabel besar** memakai **`CREATE INDEX CONCURRENTLY`** (di luar transaksi Flyway) agar tabel produksi **tidak terkunci (lock write)** selama pembuatan index!
+- **Flyway *Expand → Migrate → Contract*:** Jangan rename/drop kolom dalam 1 rilis! Tambah kolom baru nullable (Rilis 1) → dual-write + backfill (Rilis 2) → baca kolom baru (Rilis 3) → hapus kolom lama (Rilis 4).
+- **Index di tabel besar PostgreSQL:** Pakai **`CREATE INDEX CONCURRENTLY`** agar tidak mengunci operasi `INSERT`/`UPDATE` produksi!
+- **`EXPLAIN (ANALYZE, BUFFERS)`:** Waspadai **`Seq Scan`** pada tabel besar. Ingat aturan **Leftmost Prefix** pada composite index `(user_id, status, created_at DESC)`.
 
 ---
 
-## 6. SQL Indexing & Membaca `EXPLAIN ANALYZE`
+## 6. Puzzle Coding (Bagian Modul 21): [ProductionReliabilityPuzzle.java](../src/main/java/org/lamz/puzzles/m20_production/ProductionReliabilityPuzzle.java)
+Jalankan test: `.\gradlew.bat test --tests "org.lamz.puzzles.m20_production.ProductionReliabilityPuzzleTest"`
 
-```sql
-EXPLAIN (ANALYZE, BUFFERS)
-SELECT id, total FROM orders WHERE user_id = 42 AND status = 'PAID' ORDER BY created_at DESC LIMIT 20;
-```
-Tanda bahaya yang langsung dicari senior:
-- **`Seq Scan`** pada tabel ratusan ribu baris (tidak ada index!).
-- **`actual time`** jauh besar atau **`Buffers: shared read`** tinggi.
-- **Composite Index Rule (*Leftmost Prefix*):** Index `(user_id, status, created_at DESC)` melayani query `WHERE user_id = ?`, `WHERE user_id = ? AND status = ?`, dan `ORDER BY created_at DESC`, tetapi **tidak optimal** untuk query `WHERE status = ?` saja tanpa `user_id`!
+| Tingkat | Bagian | Hint |
+| :---: | :--- | :--- |
+| 🟡 | `IdempotencyGuard.execute` | <details><summary>💡 Hint</summary>Ikuti 4 langkah di Bagian 2!</details> |
+| 🟡 | `paginateDescending` | <details><summary>💡 Hint</summary>Ikuti 5 langkah di Bagian 3!</details> |
 
 ---
 
-## 7. Checklist Kesiapan Modul 21
-- [ ] Semua error API memakai format konsisten `ProblemDetail` + `traceId`, tanpa membocorkan stack trace.
-- [ ] Endpoint finansial mendukung `Idempotency-Key` + `UNIQUE` DB + `request_hash`.
-- [ ] Selesaikan puzzle `IdempotencyGuard` dan `KeysetPaginator` di [ProductionReliabilityPuzzle.java](../src/main/java/org/lamz/puzzles/m20_production/ProductionReliabilityPuzzle.java)!
-- [ ] Bisa menjelaskan & membasmi N+1 query, `HHH90003004`, dan `LazyInitializationException`.
-- [ ] Paham *Expand & Contract* Flyway dan `CREATE INDEX CONCURRENTLY` di PostgreSQL.
+## 📏 Rubrik Penilaian Mandiri
+- **🥉 Bronze:** Paham `ProblemDetail`, `Idempotency-Key`, dan kenapa `OFFSET` besar lambat.
+- **🥈 Silver:** Test `IdempotencyGuard` & `KeysetPaginator` **hijau**, serta paham cara membasmi N+1 query.
+- **🥇 Gold:** Menguasai `HHH90003004`, *Expand & Contract* Flyway, `CREATE INDEX CONCURRENTLY`, dan `EXPLAIN (ANALYZE, BUFFERS)`.
 
 Lanjut ke **[22-security-resilience-dan-oncall-runbook.md](22-security-resilience-dan-oncall-runbook.md)** →
