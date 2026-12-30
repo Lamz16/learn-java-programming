@@ -1,52 +1,131 @@
-# 01 — Java Dasar
+# 01 — Java Dasar (Workshop Lengkap: Dari Nol sampai Siap Masuk OOP)
 
-## 🧭 Peta Modul & Prasyarat
-- **Tingkat:** 🥉 Fondasi Pemula → 🥈 Jembatan Siap Kerja
-- **Prasyarat:** Tidak ada (mulai dari nol!)
-- **Estimasi Waktu:** 3–4 jam (baca + praktik + puzzle)
-- **Puzzle Coding:** [DasarPuzzle.java](../src/main/java/org/lamz/puzzles/m01_dasar/DasarPuzzle.java) · **Test:** [DasarPuzzleTest.java](../src/test/java/org/lamz/puzzles/m01_dasar/DasarPuzzleTest.java)
-- **Target Terukur:** Memilih tipe data aman, menulis `switch` modern tanpa preview error, membandingkan objek wrapper secara null-safe, memakai varargs (`int...`), loop/rekursi, serta mencegah *integer overflow* & `NullPointerException`.
-
-> **👴 Pesan Pembuka dari Senior:** Banyak junior mengira "Java Dasar" itu cuma buat ujian kuliah dan bisa di-skip biar cepat masuk Spring Boot. Salah besar. Dari puluhan insiden tengah malam yang pernah saya tangani selama bertahun-tahun, sebagian besar bug paling memalukan berasal dari sini: `Long == Long` yang lolos waktu testing lalu jebol di user ke-128, `int` overflow di kalkulasi poin loyalti, `double` yang bikin selisih Rp1 di rekonsiliasi bank, dan `Integer null` yang meledak `NullPointerException` saat di-unbox. Kuasai halaman ini sampai jadi refleks.
+> **Catatan Cara Baca Modul Ini:** Anggap kita baru pertama kali membuka IntelliJ. Semua mekanisme dasar Java dibangun **satu langkah demi satu langkah**: struktur file Java, variabel, tipe data, operator, percabangan, loop, array & varargs (`int...`), method, rekursi, hingga memori Stack vs Heap — lengkap dengan *trace* eksekusi baris demi baris sebelum masuk ke puzzle dan cerita insiden produksi!
+>
+> **Puzzle Coding:** [DasarPuzzle.java](../src/main/java/org/lamz/puzzles/m01_dasar/DasarPuzzle.java) · **Test:** [DasarPuzzleTest.java](../src/test/java/org/lamz/puzzles/m01_dasar/DasarPuzzleTest.java)
 
 ---
 
-## 🟢 Level 1 — Pemula (Konsep & Contoh Lengkap Baris demi Baris)
+## Daftar Isi Alur Belajar
+1. [Cara Membuat & Menjalankan Program Java Pertama](#1-cara-membuat--menjalankan-program-java-pertama)
+2. [Variabel, Tipe Data Primitif vs Wrapper & Casting](#2-variabel-tipe-data-primitif-vs-wrapper--casting)
+3. [Operator, Perbandingan & Jebakan Short-Circuit](#3-operator-perbandingan--jebakan-short-circuit)
+4. [Percabangan (`if/else` & Modern `switch` Expression)](#4-percabangan-ifelse--modern-switch-expression)
+5. [Loop (`for`, `for-each`, `while`, `break`, `continue`)](#5-loop-for-for-each-while-break-continue)
+6. [Array, `String` Dasar & Varargs (`int... numbers`)](#6-array-string-dasar--varargs-int-numbers)
+7. [Cara Membuat Method, Overloading & Rekursi (Dengan Trace!)](#7-cara-membuat-method-overloading--rekursi-dengan-trace)
+8. [Memori Stack vs Heap, *Pass-by-Value* & `Objects.equals`](#8-memori-stack-vs-heap-pass-by-value--objectsequals)
+9. [Warm-Up & Puzzle `DasarPuzzle.java` (Dengan Hint)](#9-warm-up--puzzle-dasarpuzzlejava)
+10. [Catatan Senior: PR Review & War Stories](#10-catatan-senior-pr-review--war-stories)
 
-### 1.1 Bagaimana Kode Java Berjalan di Laptop vs Server?
-- **`.java` (Source code):** File teks yang kamu tulis di IntelliJ.
-- **`javac` (Compiler):** Mengecek tipe data dan menerjemahkan `.java` menjadi **bytecode `.class`**.
-- **JVM (Java Virtual Machine):** Mesin yang menjalankan `.class` di OS apa pun (Windows dev, Linux Docker prod).
-- **JDK:** Paket lengkap developer (compiler + JVM + standard library).
-- **Realita Produksi:** Di server kantor, kita tidak menjalankan IntelliJ — kita mengemas bytecode ke `.jar`, memasukkannya ke image Docker (mis. `eclipse-temurin:21-jre-alpine`), lalu dijalankan oleh `java -jar app.jar`.
+---
 
-### 1.2 Tipe Data Primitif vs Wrapper (Objek)
-Bayangkan **primitif** (`int`) seperti angka langsung di atas kertas (selalu punya nilai, default `0`, tidak bisa `null`). Sedangkan **wrapper** (`Integer`) seperti **kotak** yang membungkus angka — kotaknya bisa berisi angka, atau bisa **kosong (`null`)**.
+## 1. Cara Membuat & Menjalankan Program Java Pertama
 
-| Primitif (tidak bisa `null`) | Default | Ukuran & Rentang | Wrapper (bisa `null`) | Pemakaian Nyata di Backend |
-| :--- | :---: | :--- | :--- | :--- |
-| `byte` / `short` | `0` | 8 / 16 bit | `Byte` / `Short` | Payload biner, protokol rendah |
-| `int` | `0` | 32 bit (±2,1 miliar) | `Integer` | `qty`, `page`, `size`, HTTP status code |
-| `long` | `0L` | 64 bit (±9,2 × 10¹⁸) | `Long` | Primary key DB (`userId`, `orderId`), epoch ms |
-| `double` / `float` | `0.0` | 64 / 32 bit IEEE-754 | `Double` / `Float` | Koordinat GPS, skor ML (**HARAM untuk uang!**) |
-| `boolean` | `false` | 1 bit logis | `Boolean` | Flag `isActive`, `isEmailVerified` |
-| `char` | `'\u0000'` | 16 bit UTF-16 | `Character` | Parsing 1 karakter |
+Setiap kode Java **harus** tinggal di dalam sebuah `class`, dan nama file `.java` wajib sama persis dengan nama `public class`-nya.
 
 ```java
-int quantity = 3;          // primitif: cepat, pasti punya nilai
-Integer age = null;        // wrapper: boleh kosong (mis. user belum mengisi field opsional)
-Long orderId = 1000L;      // huruf L wajib untuk literal long di luar rentang int
-boolean isPaid = false;
-String email = "budi@kantor.co.id"; // objek teks, bukan primitif
+// Nama file: HelloBackend.java
+public class HelloBackend {
+    // Titik awal eksekusi program Java selalu method `main`
+    public static void main(String[] args) {
+        System.out.println("Halo, Backend Java!");
+    }
+}
+```
+Apa yang terjadi di balik layar saat kamu klik tombol **Run**?
+```text
+HelloBackend.java  --[ javac (compiler) ]-->  HelloBackend.class (bytecode)  --[ JVM ]-->  "Halo, Backend Java!"
+```
+- **Compiler (`javac`)**: memeriksa apakah sintaks & tipe datamu valid sebelum program jalan (*compile-time*).
+- **JVM**: menjalankan bytecode `.class` di Windows, Linux, atau container Docker (*runtime*).
+
+---
+
+## 2. Variabel, Tipe Data Primitif vs Wrapper & Casting
+
+Variabel adalah **laci berlabel** di memori untuk menyimpan 1 nilai.
+
+### 2.1 Primitif (Nilai Langsung) vs Wrapper (Objek / Bisa `null`)
+```java
+// PRIMITIF: selalu punya nilai, TIDAK bisa diisi null
+int qty = 3;
+long orderId = 100_000L;      // huruf L menandakan tipe long; `_` hanya pemisah visual
+double gpsLat = -6.2088;      // desimal (JANGAN dipakai untuk uang!)
+boolean isPaid = true;
+char grade = 'A';             // 1 karakter memakai tanda petik tunggal
+
+// WRAPPER: berupa objek "kotak" — boleh berisi angka, atau KOSONG (null)
+Integer discountPercent = null;
+Long userId = 500L;
+Boolean isVip = false;
+```
+| Tipe Primitif | Ukuran | Rentangkira-kira | Wrapper | Dipakai Untuk |
+| :--- | :---: | :--- | :--- | :--- |
+| `byte` / `short` | 8 / 16 bit | -128..127 / -32k..32k | `Byte` / `Short` | Data biner kecil |
+| `int` | 32 bit | ±2,1 miliar | `Integer` | Hitungan kecil, status HTTP, `page`, `qty` |
+| `long` | 64 bit | ±9,2 × 10¹⁸ | `Long` | ID database (`userId`, `orderId`), timestamp |
+| `float` / `double` | 32 / 64 bit | desimal IEEE-754 | `Float` / `Double` | Sains/koordinat (**bukan uang!**) |
+| `boolean` | 1 bit logis | `true` / `false` | `Boolean` | Flag kondisi |
+
+### 2.2 Konversi Tipe (Casting) & Bahaya Truncation / Overflow
+```java
+// Widening (kecil -> besar): OTOMATIS aman
+int kecil = 100;
+long besar = kecil;
+
+// Narrowing (besar -> kecil): WAJIB tulis (int) — hati-hati data terpotong!
+double pecahan = 9.99;
+int bulat = (int) pecahan; // hasilnya 9 (bukan 10!)
+
+// Pembagian int selalu memotong desimal!
+System.out.println(5 / 2);       // 2
+System.out.println(5 / 2.0);     // 2.5
+
+// Integer Overflow diam-diam (tanpa error!):
+System.out.println(Integer.MAX_VALUE + 1); // -2147483648!
+// Solusi aman: melempar ArithmeticException jika melampaui batas int
+System.out.println(Math.addExact(Integer.MAX_VALUE, 1)); // CRASH dengan ArithmeticException
 ```
 
-> **Kenapa `double` haram untuk uang?** Coba jalankan `System.out.println(0.1 + 0.2);` — hasilnya `0.30000000000000004`. Kalau itu dikalikan 1 juta transaksi/hari, laporan finance tidak akan pernah *balance*! Untuk uang/pajak/saldo **wajib `BigDecimal`** (Modul 03) atau integer dalam satuan terkecil (mis. sen / rupiah penuh dalam `long`).
+### 2.3 `var` (Type Inference, Java 10+)
+`var` bukan tipe dinamis seperti JavaScript — compiler tetap mengunci tipe pastinya saat compile!
+```java
+var count = 10;       // otomatis bertipe int (tidak bisa diubah jadi "sepuluh" nanti!)
+var name = "Andika";  // otomatis bertipe String
+```
+Hanya boleh dipakai untuk variabel lokal yang langsung diberi nilai (tidak boleh untuk parameter atau field class).
 
-### 1.3 Percabangan (`if / else if`) & Modern `switch` Expression
-Di Java **tidak ada sintaks rentang `200..299`** di dalam `switch` (berbeda dengan Kotlin/Rust). Pilih alat yang sesuai:
+---
+
+## 3. Operator, Perbandingan & Jebakan Short-Circuit
 
 ```java
-// Cara 1: if / else if — paling jelas untuk rentang angka yang tidak seragam
+// Aritmatika: +, -, *, /, % (sisa bagi / modulo)
+int sisa = 10 % 3; // 1 (sering dipakai untuk cek genap: n % 2 == 0)
+
+// Perbandingan (hanya untuk PRIMITIF): ==, !=, <, <=, >, >=
+boolean sama = (10 == 10); // true
+
+// Logika: && (DAN), || (ATAU), ! (BUKAN)
+boolean bolehMasuk = (umur >= 18) && isMember;
+```
+**Mekanisme *Short-Circuit*:**
+- `a && b`: jika `a` sudah `false`, Java **TIDAK mengecek `b`** (pasti `false`!).
+- `a || b`: jika `a` sudah `true`, Java **TIDAK mengecek `b`** (pasti `true`!).
+Itulah sebabnya baris ini **aman dari `NullPointerException`**:
+```java
+if (text != null && !text.isBlank()) { // jika text null, !text.isBlank() tidak pernah dipanggil!
+    System.out.println("Teks valid");
+}
+```
+
+---
+
+## 4. Percabangan (`if/else` & Modern `switch` Expression)
+
+### 4.1 `if / else if / else` — Pilihan Utama untuk Rentang Bebas
+```java
 int age = 20;
 String segment;
 if (age < 0) {
@@ -58,10 +137,15 @@ if (age < 0) {
 } else {
     segment = "DEWASA";
 }
+```
 
-// Cara 2: switch expression modern (Java 14+ — tidak butuh break, tidak bisa fall-through!)
+### 4.2 Modern `switch` Expression (Java 14+)
+Tidak butuh `break;` dan langsung mengembalikan nilai!
+```java
 int statusCode = 201;
-// Pembagian int memotong desimal: 200/100 = 2, 201/100 = 2, 299/100 = 2, 300/100 = 3
+// Di Java TIDAK ada syntax range `200..299` di switch!
+// Trik bersih untuk rentang kelipatan 100: bagi dengan 100!
+// 199 / 100 = 1 | 200..299 / 100 = 2 | 400..499 / 100 = 4 | 500..599 / 100 = 5
 String category = switch (statusCode / 100) {
     case 2 -> "SUCCESS";
     case 4 -> "CLIENT_ERROR";
@@ -69,181 +153,184 @@ String category = switch (statusCode / 100) {
     default -> "OTHER";
 };
 ```
+*(Kalau suatu saat kamu butuh blok lebih dari 1 baris di dalam `case -> { ... }`, gunakan keyword **`yield nilai;`** untuk mengembalikan hasilnya.)*
 
-> **Catatan Compiler Java 21:** `when` guard di `switch` (`case Integer s when s >= 200`) hanya berlaku untuk **pattern/objek**, bukan primitif `int`. Kalau kamu menulis `switch (statusCode)` dengan `case Integer s when ...`, compiler menolak dengan `error: primitive patterns are a preview feature`. Jangan nyalakan `--enable-preview` di produksi — pakai `switch (statusCode / 100)` atau `if/else`!
+> **Kenapa `case Integer s when ...` pada `int` error?** Di Java 21, *pattern matching* di `switch` hanya berlaku untuk **objek** (bukan primitif `int`). Kalau memakainya pada `int`, compiler menolak: `primitive patterns are a preview feature`. Jangan aktifkan `--enable-preview` di project kerja — pakai pembagian `statusCode / 100` atau `if/else`!
 
-### 1.4 Loop (`for`, `for-each`) & Manipulasi `String` Dasar
+---
+
+## 5. Loop (`for`, `for-each`, `while`, `break`, `continue`)
+
 ```java
-int[] prices = {10_000, 25_000, 15_000}; // underscore bikin angka besar mudah dibaca!
-
-// for klasik: dipakai saat butuh index i
-for (int i = 0; i < prices.length; i++) {
-    System.out.println("Item #" + (i + 1) + " = " + prices[i]);
+// 1. for klasik: saat butuh nomor index (0, 1, 2, ...)
+for (int i = 0; i < 3; i++) {
+    System.out.println("Putaran index = " + i);
 }
 
-// for-each: lebih bersih & anti off-by-one bug saat hanya butuh nilainya
+// 2. while: saat belum tahu pasti berapa kali mengulang (selama kondisi true)
+int attempt = 0;
+while (attempt < 3) {
+    attempt++;
+    if (attempt == 2) continue; // lewati sisa putaran ke-2, lanjut ke putaran ke-3
+    System.out.println("Percobaan ke-" + attempt); // mencetak 1 dan 3
+}
+
+// 3. for-each: paling rapi untuk membaca isi array atau list dari awal sampai akhir
+int[] scores = {80, 90, 75};
 int total = 0;
-for (int price : prices) {
-    total += price;
+for (int score : scores) {
+    total += score;
 }
+System.out.println("Total = " + total); // 245
+```
+`break;` langsung **menghentikan seluruh loop**, sedangkan `continue;` hanya **melompati sisa 1 putaran saat ini**.
+
+---
+
+## 6. Array, `String` Dasar & Varargs (`int... numbers`)
+
+### 6.1 Array — Wadah Berukuran Tetap (Index Mulai dari `0`!)
+```java
+int[] numbers = {10, 20, 30};
+System.out.println(numbers[0]);      // 10 (elemen pertama!)
+System.out.println(numbers.length);  // 3
+// numbers[3] -> ArrayIndexOutOfBoundsException! (index valid hanya 0..length-1)
 ```
 
-Method `String` harian:
-- `s.isBlank()` → `true` untuk `""` **dan** `"   "` (selalu utamakan daripada `isEmpty()`).
-- `s.strip()` → buang whitespace kiri/kanan (Unicode-aware).
-- `s.toLowerCase(Locale.ROOT)` → *pro-tip senior!* Di server berbahasa Turki (`tr_TR`), `"I".toLowerCase()` berubah jadi huruf dotless `'ı'`, bukan `'i'`! Selalu tambahkan `Locale.ROOT` untuk normalisasi teknis (kode kupon, email, header).
-- `new StringBuilder(s).reverse().toString()` → membalik urutan karakter.
-
-### 1.5 Apa Itu `int... numbers`? (Varargs = *Variable Arguments*)
-**Masalah:** Kita butuh method yang bisa dipanggil dengan 0 angka, 2 angka, atau 100 angka tanpa memaksa pemanggil menulis `new int[]{1, 2, 3}` setiap kali.
-
-**Solusi:** Tanda titik tiga **`...`** (**varargs**):
+### 6.2 `int... numbers` (Varargs = *Variable Arguments*)
+**Masalah:** Bagaimana kalau ingin memanggil method dengan jumlah angka yang berubah-ubah (`sum()`, `sum(5)`, `sum(1, 2, 3, 4)`) tanpa repot menulis `new int[]{1, 2, 3, 4}`?
 ```java
-static int safeSum(int... numbers) {
-    // Di dalam method, `numbers` berperilaku persis seperti array `int[]`!
+// Tanda `...` artinya: terima 0 atau lebih nilai `int`
+public static int safeSum(int... numbers) {
+    // Di DALAM method, `numbers` otomatis diperlakukan seperti array `int[]`!
     int total = 0;
     for (int number : numbers) {
-        total = Math.addExact(total, number);
+        total = Math.addExact(total, number); // seperti total + number, tapi error jika overflow!
     }
     return total;
 }
 
-safeSum();               // 0  (numbers.length == 0)
-safeSum(10_000);         // 10_000
-safeSum(10, 20, 30, 40); // 100
+// Cara memanggilnya:
+safeSum();            // numbers = {}       -> 0
+safeSum(5);           // numbers = {5}      -> 5
+safeSum(1, 2, 3, 4);  // numbers = {1,2,3,4}-> 10
 ```
-**Aturan varargs:** Maksimal 1 parameter varargs per method, dan **wajib di posisi paling belakang** (`void audit(String event, int... ids)`).
+**Aturan varargs:** Maksimal 1 parameter varargs per method, dan wajib di posisi **paling belakang**.
 
-### 1.6 Method, Overloading, Early Return & Rekursi
-- **Overloading:** Nama method sama, daftar parameter berbeda (mengubah return type saja gagal compile).
-- **Early Return (Guard Clause):** Validasi dulu di awal method agar tidak menumpuk `if` bersarang 5 tingkat!
-- **Rekursi:** Wajib punya *base case*. Di backend nyata, rekursi paling sering dipakai untuk struktur **pohon** (kategori produk parent-child, struktur organisasi) — untuk hitung faktorial/sum sederhana di produksi, **loop iteratif** lebih aman dari `StackOverflowError`.
-
-### 1.7 `var` (Type Inference, Java 10+)
-Gunakan `var` saat tipe sudah jelas di sisi kanan (`var users = new ArrayList<User>();`), **hindari** saat menyembunyikan tipe penting bagi pembaca PR (`var x = service.process();` — ini bikin reviewer harus bolak-balik buka definisi method!).
+### 6.3 Manipulasi `String` Dasar & `StringBuilder`
+```java
+String raw = "  Kasur Ini Rusak  ";
+boolean kosong = raw.isBlank();                 // false (true untuk "" atau "   ")
+String tanpaSpasi = raw.replace(" ", "");       // "KasurIniRusak"
+String hurufKecil = tanpaSpasi.toLowerCase(Locale.ROOT); // "kasurinirusak"
+String dibalik = new StringBuilder(hurufKecil).reverse().toString(); // "kasurinirusak"
+boolean isPalindrome = hurufKecil.equals(dibalik);       // true!
+```
+*(Ingat: `String` adalah objek — selalu bandingkan isinya memakai `.equals()`, **jangan** `==`!)*
 
 ---
 
-## 🟡 Level 2 — Menengah (Memori JVM, PR Review & Praktik Kantor)
+## 7. Cara Membuat Method, Overloading & Rekursi (Dengan Trace!)
 
-### 2.1 Stack vs Heap & *Pass-by-Value*
-- **Stack (per thread):** Variabel lokal primitif dan *referensi/alamat* objek. Bersih otomatis begitu method selesai.
-- **Heap (dibagi seluruh thread):** Objek aktual (`new Order()`, `new StringBuilder()`). Dibersihkan oleh **Garbage Collector (GC)**.
-- **Java SELALU *pass-by-value*:** Mengirim objek menyalin *alamatnya*. Mengubah isi field objek (`order.setStatus(PAID)`) terlihat di pemanggil; mengarahkan ulang parameter (`order = new Order()`) **tidak** mengubah variabel pemanggil.
-
-### 2.2 Perbandingan Wrapper (`Objects.equals`) & Unboxing Trap
+### Anatomi Method
 ```java
-Long idA = 500L;
-Long idB = 500L;
-System.out.println(idA == idB);               // false!
-System.out.println(Objects.equals(idA, idB)); // true (null-safe!)
-
-// JEBAKAN AUTO-UNBOXING NPE:
-Boolean isVip = null; // mis. kolom DB nullable
-if (isVip) {          // JVM diam-diam memanggil isVip.booleanValue() -> NullPointerException!
-    applyDiscount();
-}
-// BENAR:
-if (Boolean.TRUE.equals(isVip)) {
-    applyDiscount();
-}
+public static   long       factorial   (int n) {
+// ^^^^^^^      ^^^^       ^^^^^^^^^    ^^^^^
+// modifier     return     nama         parameter input
 ```
+- Jika tidak mengembalikan nilai, return type ditulis **`void`**.
+- **Guard Clause (Early Return):** validasi input di baris paling atas agar logika inti tidak tenggelam di dalam `if` bersarang!
+- **Method Overloading:** dua method boleh bernama sama selama daftar parameternya berbeda: `add(int a, int b)` dan `add(double a, double b)`.
 
-### 2.3 Senior PR Code Review: `❌ Ditolak` vs `✅ Di-approve`
+### Rekursi — Trace Eksekusi Langkah demi Langkah!
+**Faktorial** (`n!`): `4! = 4 × 3 × 2 × 1 = 24`, dan `0! = 1`, `1! = 1`.
 ```java
-// ❌ PR Junior — susah dibaca, pesan exception kosong, & boolean redundancy
-public static boolean isAdult(Integer age) {
-    if (age == null) {
-        throw new IllegalArgumentException(); // pesan kosong! On-call bingung nilai mana yg salah
+public static long factorial(int n) {
+    if (n < 0) {
+        throw new IllegalArgumentException("n harus >= 0, diterima: " + n);
     }
-    if (age >= 18) {
-        return true;
-    } else {
-        return false;
+    if (n <= 1) {
+        return 1L; // BASE CASE: kondisi berhenti agar tidak infinite loop!
     }
-}
-
-// ✅ Versi yang Di-approve Senior — fail-fast, informatif, ringkas
-public static boolean isAdult(Integer age) {
-    if (age == null || age < 0) {
-        throw new IllegalArgumentException("age harus >= 0, diterima: " + age);
-    }
-    return age >= 18;
+    return n * factorial(n - 1); // memanggil diri sendiri dengan masalah lebih kecil
 }
 ```
-
----
-
-## 🔴 Level 3 — Lanjutan & Expert (War Stories & Jebakan Produksi)
-
-### 💀 War Story #1 — "Bug ID 128" yang Lolos QA 3 Bulan!
-- **Gejala:** Setelah peluncuran fitur *Edit Alamat Pengiriman*, QA menguji dengan 20 akun tes (ID `1..20`) → semua lulus. 3 bulan kemudian, user baru mulai mengeluh muncul `403 Forbidden: Bukan pemilik alamat!` secara acak!
-- **Root Cause:** Di Service layer tertulis:
-  ```java
-  if (address.getUserId() != currentUser.getId()) { // Long != Long!
-      throw new ForbiddenException("Bukan pemilik alamat");
-  }
-  ```
-  JVM meng-cache `Long.valueOf()` untuk `-128..127`. Begitu user ke-128 mendaftar, dua objek `Long(128)` dari DB dan JWT berada di alamat memori berbeda → `!=` menjadi `true` → **semua user dengan ID ≥ 128 diblokir!**
-- **Fix:** `if (!Objects.equals(address.getUserId(), currentUser.getId()))`.
-- **Pencegahan:** Aktifkan rule linter/static analysis (ErrorProne / SpotBugs / SonarQube `ReferenceEquality`) di pipeline CI!
-
-### 💀 War Story #2 — Poin Loyalti Berubah Jadi Minus `2 Miliar`
-- **Gejala:** Saat promo *10x Cashback*, akun reseller sultan mendadak punya saldo poin `-2.147.482.148`!
-- **Root Cause:** Kolom poin memakai `int`. Total poin melewati `Integer.MAX_VALUE` (`2_147_483_647`) dan berputar (*silent wrap-around*) jadi negatif tanpa exception!
-- **Fix:** Gunakan `long` untuk counter besar & `Math.addExact` / `Math.multiplyExact` saat aritmatika sensitif.
-
-### Checklist Edge Case Wajib dari Senior
-1. **`null` pada parameter `String`/Wrapper** → cek di baris pertama (guard clause).
-2. **`"   "` (whitespace saja)** → gunakan `isBlank()`.
-3. **Batas `0`, `-1`, `Integer.MAX_VALUE`, `Integer.MIN_VALUE`** → ingat `Math.abs(Integer.MIN_VALUE)` tetap **negatif**!
-4. **Integer division truncation:** `int pct = (diskon / harga) * 100;` hampir selalu menghasilkan `0`! Kalikan dulu atau pakai `BigDecimal`.
-5. **Locale bug:** Selalu gunakan `toLowerCase(Locale.ROOT)` / `toUpperCase(Locale.ROOT)` untuk identifier/kode!
-
----
-
-## 🧩 Tantangan Puzzle Bertingkat
-
-### A. Puzzle Teori
-#### 🟢 Puzzle 1.1 — Short-Circuit
-```java
-int i = 0;
-boolean a = false && (++i > 0);
-boolean b = true || (++i > 0);
-System.out.println(a + ", " + b + ", i=" + i);
+Trace `factorial(4)`:
+```text
+factorial(4) -> 4 * factorial(3)
+             -> 4 * (3 * factorial(2))
+             -> 4 * (3 * (2 * factorial(1)))
+             -> 4 * (3 * (2 * 1))
+             -> 4 * (3 * 2)
+             -> 4 * 6
+             -> 24
 ```
-<details><summary>💡 Hint</summary>Apakah sisi kanan <code>&&</code> dijalankan jika sisi kiri sudah <code>false</code>?</details>
-<details><summary>✅ Kunci & Pembahasan</summary><code>false, true, i=0</code>. Operator <code>&&</code> dan <code>||</code> bersifat short-circuit — itu sebabnya <code>if (user != null && user.isActive())</code> aman dari NPE.</details>
-
-#### 🟡 Puzzle 1.2 — Misteri `Long == Long`
-```java
-Long a = 127L, b = 127L, c = 128L, d = 128L;
-System.out.println((a == b) + ", " + (c == d) + ", " + Objects.equals(c, d));
-```
-<details><summary>✅ Kunci & Pembahasan</summary><code>true, false, true</code>. Cache wrapper hanya mencakup <code>-128..127</code>.</details>
-
-#### 🔴 Puzzle 1.3 — `Math.abs(Integer.MIN_VALUE)` & `Boolean null`
-Apa yang terjadi jika kamu menjalankan `Math.abs(Integer.MIN_VALUE)`?
-<details><summary>✅ Kunci & Pembahasan</summary>Hasilnya tetap <strong><code>-2147483648</code> (negatif!)</strong> karena <code>+2147483648</code> tidak muat di <code>int</code> (maks <code>2147483647</code>)! Jika butuh absolut aman, pakai <code>Math.absExact</code> (Java 15+) atau cast ke <code>long</code> dulu.</details>
+*(Bandingkan dengan versi **loop iteratif** — lebih hemat memori Stack dan tidak bisa `StackOverflowError` untuk `n` besar!)*
 
 ---
 
-### B. Puzzle Coding (TDD di [DasarPuzzle.java](../src/main/java/org/lamz/puzzles/m01_dasar/DasarPuzzle.java))
-Jalankan test: `.\gradlew.bat test --tests "org.lamz.puzzles.m01_dasar.DasarPuzzleTest"`
+## 8. Memori Stack vs Heap, *Pass-by-Value* & `Objects.equals`
 
-| Tingkat | Method | Fokus Senior Review | Hint |
+- **Stack (per thread):** menyimpan variabel primitif dan *alamat referensi* objek.
+- **Heap (bersama):** menyimpan objek asli (`new StringBuilder(...)`, `Integer.valueOf(1000)`).
+- **Java selalu *pass-by-value*:** mengirim primitif menyalin angkanya; mengirim objek menyalin *alamatnya*. Mengubah isi objek lewat method terlihat di luar, tapi meng-assign ulang parameter `sb = new StringBuilder("BARU")` tidak mengubah variabel pemanggil.
+
+### Perbandingan Wrapper (`Integer`, `Long`) Secara Aman
+```java
+Integer a = 1000;
+Integer b = 1000;
+System.out.println(a == b);               // false! (bandingkan alamat memori, bukan nilai!)
+System.out.println(a.equals(b));          // true   (tapi NPE jika a == null!)
+System.out.println(Objects.equals(a, b)); // true   (null-safe!)
+```
+`Objects.equals(a, b)` di dalam JDK sesederhana: `return (a == b) || (a != null && a.equals(b));`.
+
+---
+
+## 9. Warm-Up & Puzzle `DasarPuzzle.java`
+
+### Warm-Up 5 Menit (Sebelum Puzzle)
+Coba tulis di `main` sementara lalu tebak outputnya:
+1. Hitung `10 / 4` vs `10 / 4.0`.
+2. Bandingkan `Integer x = 200; Integer y = 200;` memakai `==` vs `Objects.equals(x, y)`.
+3. Panggil method `sum(int... nums)` dengan 0 argumen dan 4 argumen.
+
+### Puzzle Coding: [DasarPuzzle.java](../src/main/java/org/lamz/puzzles/m01_dasar/DasarPuzzle.java)
+| Tingkat | Method | Konsep yang Dilatih | Hint |
 | :---: | :--- | :--- | :--- |
-| 🟢 | `classifyHttpStatus(int)` | Langsung `return switch (...)` | <details><summary>💡 Hint</summary>Bagi <code>statusCode / 100</code> (2, 4, 5, default).</details> |
-| 🟢 | `areSameIntegerValue(Integer, Integer)` | Null-safe & bebas cache trap | <details><summary>💡 Hint</summary><code>Objects.equals(a, b)</code>.</details> |
-| 🟡 | `safeSum(int... numbers)` | Anti overflow diam-diam | <details><summary>💡 Hint</summary>Loop <code>for (int n : numbers) total = Math.addExact(total, n);</code>.</details> |
-| 🟡 | `isPalindrome(String)` | Guard null/blank, hindari `if/else return true/false` | <details><summary>💡 Hint</summary><code>return clean.equals(reversed);</code>.</details> |
-| 🔴 | `factorial(int)` | Pesan exception jelas + tahu batas `20!` | <details><summary>💡 Hint</summary><code>if (n &lt; 0) throw new IllegalArgumentException("n harus &gt;= 0: " + n);</code>.</details> |
+| 🟢 | `classifyHttpStatus(int)` | Modern `switch` + integer division | <details><summary>💡 Hint</summary><code>return switch (statusCode / 100) { case 2 -&gt; "SUCCESS"; ... };</code></details> |
+| 🟢 | `areSameIntegerValue(Integer, Integer)` | Null-safe wrapper comparison | <details><summary>💡 Hint</summary><code>return Objects.equals(a, b);</code></details> |
+| 🟡 | `safeSum(int... numbers)` | Varargs + anti overflow | <details><summary>💡 Hint</summary>Loop <code>for (int n : numbers) total = Math.addExact(total, n);</code></details> |
+| 🟡 | `isPalindrome(String)` | Guard null/blank + `StringBuilder.reverse()` | <details><summary>💡 Hint</summary>Return <code>clean.equals(reversed);</code> langsung tanpa <code>if/else return true/false</code>.</details> |
+| 🔴 | `factorial(int)` | Guard exception informatif + base case | <details><summary>💡 Hint</summary>Sertakan pesan di <code>IllegalArgumentException</code>; base case <code>n &lt;= 1</code> return <code>1L</code>.</details> |
+
+---
+
+## 10. Catatan Senior: PR Review & War Stories
+
+### PR Code Review (`❌` vs `✅`)
+```java
+// ❌ Pesan exception kosong & if/else boolean redundan
+if (age == null) throw new IllegalArgumentException();
+if (age >= 18) return true; else return false;
+
+// ✅ Jelas bagi on-call & ringkas
+if (age == null || age < 0) throw new IllegalArgumentException("age harus >= 0: " + age);
+return age >= 18;
+```
+
+### War Stories Nyata
+1. **Bug User ID 128 (`Long != Long`):** Lolos QA selama 3 bulan (akun test ID `1..20` masih kena cache JVM `-128..127`), lalu memblokir semua user ID ≥ 128 di production! → **Selalu `Objects.equals()`**.
+2. **Poin Loyalti Berputar Minus (`int` overflow):** Promo 10x cashback melewati `2_147_483_647` → saldo berubah jadi `-2 Miliar`! → Pakai `long` / `Math.addExact`.
+3. **Auto-unboxing `Boolean null`:** `Boolean isVip = null; if (isVip)` → `NullPointerException`! → Pakai `Boolean.TRUE.equals(isVip)`.
+4. **Locale Turki (`"I".toLowerCase()`):** Berubah jadi dotless `'ı'`! → Selalu pakai `Locale.ROOT` untuk normalisasi kode teknis.
+5. **`Math.abs(Integer.MIN_VALUE)`** tetap bernilai **negatif** (`-2147483648`).
 
 ---
 
 ## 📏 Rubrik Penilaian Mandiri
-- **🥉 Bronze:** Bisa membaca & menulis `switch`, `if/else`, loop, varargs (`int...`), dan method dasar.
-- **🥈 Silver:** Semua test di `DasarPuzzleTest` **hijau** + kode sudah lolos standar PR Review senior (pesan exception jelas, tanpa `if (cond) return true else return false`).
-- **🥇 Gold:** Bisa menceritakan ulang War Story `Long == 128`, silent overflow `int`, auto-unboxing `Boolean null`, dan `Locale.ROOT`.
+- **🥉 Bronze:** Bisa membuat `main`, variabel primitif/wrapper, `if/else`, `switch`, loop, array, varargs, dan method dasar.
+- **🥈 Silver:** Semua test `DasarPuzzleTest` **hijau** + kode bersih (pesan exception jelas, tanpa `if/else return true/false`).
+- **🥇 Gold:** Bisa menjelaskan *Stack vs Heap*, *pass-by-value*, caching `-128..127`, overflow, `Locale.ROOT`, dan `Boolean.TRUE.equals`.
 
 Lanjut ke **[02-java-oop.md](02-java-oop.md)** →
