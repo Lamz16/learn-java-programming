@@ -5,86 +5,74 @@
 - **Prasyarat:** Modul 01–03
 - **Estimasi Waktu:** 2 jam
 - **Latihan:** CLI & inspeksi dependency di repo ini (`build.gradle.kts`)
-- **Target Terukur:** Paham cara kerja build tool Java (Maven `pom.xml` & Gradle `build.gradle.kts`), dependency scopes, lifecycle, dan cara melacak konflik versi library.
+- **Target Terukur:** Menguasai koordinat GAV, lifecycle Maven/Gradle, scope dependency, multi-module repo, serta mampu mendiagnosis **dependency conflict** & supply-chain security scan.
 
 ---
 
-## 🟢 Level 1 — Pemula (Kenapa Butuh Maven/Gradle?)
+## 🟢 Level 1 — Pemula (Apa yang Dilakukan Build Tool?)
 
-**Masalah:** Tanpa build tool, kamu harus mengunduh file `.jar` satu per satu dari internet (dan semua `.jar` yang dibutuhkan oleh `.jar` tersebut!).
+Build tool otomatis mengunduh library (beserta transitive dependency-nya), meng-compile `.java` → `.class`, menjalankan test, dan memaketkan menjadi `.jar` siap jalan di Docker.
 
-**Solusi:** Cukup tulis **nama + versi library** di `pom.xml` (Maven) atau `build.gradle.kts` (Gradle), maka build tool otomatis mengunduh, meng-compile, menjalankan test, dan membungkus aplikasi menjadi 1 file `.jar` siap deploy!
+**Struktur Standar (identik di Maven & Gradle):** `src/main/java`, `src/main/resources`, `src/test/java`, `src/test/resources`.
 
-### Struktur Folder Standar (Sama di Maven & Gradle!)
-```text
-src/
-├── main/java/        # Kode aplikasi utama
-├── main/resources/   # application.yml, logback-spring.xml, file SQL
-├── test/java/        # Unit & integration test
-└── test/resources/   # Konfigurasi & data fixture test
-```
-
-### 3 Koordinat Wajib Library (GAV)
-- **`groupId`**: organisasi (`org.springframework.boot`)
-- **`artifactId`**: nama library (`spring-boot-starter-web`)
-- **`version`**: versi (`3.x.x`)
-
-### Perintah Harian Maven ↔ Gradle
-| Tujuan | Maven (`mvn` / `./mvnw`) | Gradle (`./gradlew.bat`) |
+| Tujuan | Maven (`mvn` / `./mvnw`) | Gradle (`.\gradlew.bat`) |
 | :--- | :--- | :--- |
-| Compile kode | `mvn compile` | `.\gradlew.bat compileJava` |
-| Jalankan semua test | `mvn test` | `.\gradlew.bat test` |
-| Jalankan 1 class test | `mvn test -Dtest=OrderTest` | `.\gradlew.bat test --tests "*OrderTest"` |
+| Compile | `mvn compile` | `.\gradlew.bat compileJava` |
+| Run semua test | `mvn test` | `.\gradlew.bat test` |
+| Run 1 class test | `mvn test -Dtest=OrderTest` | `.\gradlew.bat test --tests "*OrderTest"` |
 | Build JAR (skip test) | `mvn clean package -DskipTests` | `.\gradlew.bat clean bootJar -x test` |
-| Lihat pohon dependency | `mvn dependency:tree` | `.\gradlew.bat dependencies` |
+| Lacak pohon dependency | `mvn dependency:tree -Dverbose` | `.\gradlew.bat dependencies` |
+| Cari asal 1 versi lib | `mvn dependency:tree -Dincludes=com.fasterxml.jackson.core` | `.\gradlew.bat dependencyInsight --dependency jackson-core` |
 
 ---
 
-## 🟡 Level 2 — Menengah (Scope & BOM)
+## 🟡 Level 2 — Menengah (Scope, BOM & Multi-Module)
 
-| Maven Scope | Gradle Configuration | Dipakai Untuk |
+| Maven Scope | Gradle Configuration | Pemakaian Nyata |
 | :--- | :--- | :--- |
-| `compile` | `implementation` | Library kode utama & runtime |
-| `runtime` | `runtimeOnly` | JDBC driver PostgreSQL, test launcher |
-| `provided` | `compileOnly` | Lombok, Servlet API (disediakan server) |
+| `compile` | `implementation` | Spring Web, domain library |
+| `runtime` | `runtimeOnly` | PostgreSQL JDBC driver (cegah kode terikat vendor!) |
+| `provided` | `compileOnly` | Lombok, Servlet API |
 | `test` | `testImplementation` | JUnit, Mockito, AssertJ, Testcontainers |
-| `<dependencyManagement>` | `platform(...)` (BOM) | Mengunci versi seragam tanpa langsung menambahkan jar |
+| `<dependencyManagement>` | `platform(...)` (BOM) | Kunci versi seragam lintas seluruh module |
 
-### Maven Build Lifecycle (Berurutan!)
 ```mermaid
 flowchart LR
-    V["validate"] --> C["compile"] --> T["test"] --> P["package (JAR/WAR)"] --> I["install (~/.m2)"] --> D["deploy (Registry)"]
+    V["validate"] --> C["compile"] --> T["test"] --> P["package (JAR)"] --> I["install (~/.m2)"] --> D["deploy (Nexus/Artifactory)"]
 ```
-*(Menjalankan `mvn package` otomatis menjalankan `validate` → `compile` → `test` → `package`.)*
+*(Selalu gunakan **Wrapper `./mvnw` atau `./gradlew`**, jangan mengandalkan `mvn` global agar versi laptop dev = versi CI server!)*
 
 ---
 
-## 🔴 Level 3 — Lanjutan & Expert (Debug Version Conflict!)
+## 🔴 Level 3 — Lanjutan & Expert (War Stories Build & CI/CD)
 
-1. **`NoSuchMethodError` / `NoClassDefFoundError` saat Deploy:** Sering terjadi karena dua library menarik versi `jackson-core` yang berbeda (*transitive dependency conflict*).
-   - **Cara lacak:** `mvn dependency:tree -Dverbose` atau `.\gradlew.bat dependencyInsight --dependency jackson-core`.
-   - **Solusi:** Kunci versinya di `<dependencyManagement>` (Maven) atau `platform(...)` / constraint (Gradle), atau pakai `<exclusions>`.
-2. **Wajib Pakai Wrapper (`mvnw` / `gradlew`):** Agar laptop developer dan server CI memakai versi build tool yang persis sama!
-3. **Kenapa JDBC Driver Pakai `runtimeOnly`?** Supaya kode bisnis kita tidak sengaja meng-import class vendor spesifik (`org.postgresql.*`) dan tetap bergantung pada standar `java.sql.*` / JPA!
+### 💀 War Story #1 — `NoSuchMethodError` Hanya di Production!
+- **Gejala:** Compile & unit test hijau di laptop; saat deploy ke staging aplikasi langsung crash `java.lang.NoSuchMethodError: com.fasterxml.jackson.databind.ObjectMapper...`!
+- **Root Cause:** Library pihak ketiga (mis. SDK payment lama) menarik `jackson-core:2.13` sementara Spring Boot butuh `jackson-core:2.17`. Karena perbedaan aturan resolusi transitive dependency, versi lama masuk ke fat JAR.
+- **Playbook Diagnosa:**
+  1. Jalankan `mvn dependency:tree -Dverbose` (Maven) atau `.\gradlew.bat dependencyInsight --dependency jackson-core --configuration runtimeClasspath` (Gradle).
+  2. Kunci versi lewat BOM (`<dependencyManagement>` / `platform(...)`) atau `<exclusions>` pada SDK nakal tersebut.
+  3. Tambahkan plugin **Enforcer** (Maven) atau `resolutionStrategy.failOnVersionConflict()` bila diperlukan untuk mencegah terulang!
+
+### Checklist Build Produksi Senior
+1. **Jangan hardcode versi starter Spring Boot:** Biarkan `spring-boot-starter-parent` / Spring Boot BOM mengatur kompatibilitas seluruh ecosystem.
+2. **Jangan skip test permanen di CI (`-DskipTests`):** Hanya untuk build darurat atau layer caching Docker yang test-nya sudah jalan di stage sebelumnya!
+3. **Cache dependency di CI/CD** (`~/.m2/repository` atau `~/.gradle/caches`) agar build 30 detik, bukan 6 menit!
+4. **Update keamanan rutin:** Pantau CVE library (Jackson, Log4j, Spring Security, Netty) lewat Dependabot/Renovate/Trivy!
 
 ---
 
-## 🧩 Tantangan & Latihan Praktis
-
-#### 🟢 Latihan CLI
-Jalankan perintah berikut di terminal project ini dan cari versi `junit-jupiter` yang dipakai:
+## 🧩 Latihan Praktis
+Jalankan di PowerShell repo ini dan catat dari mana versi `junit-jupiter` berasal:
 ```powershell
-.\gradlew.bat dependencies --configuration testRuntimeClasspath
+.\gradlew.bat dependencyInsight --dependency junit-jupiter --configuration testRuntimeClasspath
 ```
-
-#### 🟡 Puzzle 11.1 — Kenapa Build di Laptop Hijau tapi Crash `NoSuchMethodError` di Server?
-<details><summary>✅ Kunci & Pembahasan</summary>Terjadi <strong>konflik versi transitive dependency</strong> (library lama ikut terbawa dan menang saat runtime classpath disusun). Lacak memakai <code>mvn dependency:tree</code> atau <code>gradlew dependencyInsight</code>, lalu kunci versi dengan BOM/<code>dependencyManagement</code>.</details>
 
 ---
 
 ## 📏 Rubrik Penilaian Mandiri
-- **🥉 Bronze:** Paham struktur `src/main` vs `src/test` dan perintah `compile` / `test`.
-- **🥈 Silver:** Bisa memetakan scope Maven (`compile`/`runtime`/`provided`/`test`) ke Gradle.
-- **🥇 Gold:** Bisa melacak dan memperbaiki konflik versi transitive dependency di project nyata.
+- **🥉 Bronze:** Paham struktur proyek & perintah `compile` / `test`.
+- **🥈 Silver:** Bisa memetakan scope Maven ↔ Gradle dan memahami BOM.
+- **🥇 Gold:** Bisa mendiagnosis dan memperbaiki `NoSuchMethodError` akibat transitive dependency conflict.
 
 Lanjut ke **[12-java-unit-test.md](12-java-unit-test.md)** →
