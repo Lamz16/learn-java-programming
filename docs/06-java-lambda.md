@@ -1,102 +1,108 @@
 # 06 — Java Lambda & Functional Interface
 
-> **Puzzle Coding**: [LambdaPuzzle.java](../src/main/java/org/lamz/puzzles/m06_lambda/LambdaPuzzle.java) · **Test**: [LambdaPuzzleTest.java](../src/test/java/org/lamz/puzzles/m06_lambda/LambdaPuzzleTest.java)
-
-## 1. Tujuan & Relevansi Spring Boot
-Lambda adalah pondasi gaya penulisan modern di Java & Spring Boot:
-- Spring Security Filter Chain & `HttpSecurity` DSL memakai lambda (`http.authorizeHttpRequests(auth -> ...)`).
-- Spring `TransactionTemplate.execute(status -> ...)` dan `RestClient`.
-- Callback, validation rules yang bisa digabung-gabung (`Predicate.and().or().negate()`), serta strategi bisnis ringan tanpa membuat puluhan class kecil.
+## 🧭 Peta Modul & Prasyarat
+- **Tingkat:** 🥈 Junior Backend
+- **Prasyarat:** Modul 02 (Interface) & Modul 04 (Generics)
+- **Estimasi Waktu:** 2–3 jam
+- **Puzzle Coding:** [LambdaPuzzle.java](../src/main/java/org/lamz/puzzles/m06_lambda/LambdaPuzzle.java) · **Test:** [LambdaPuzzleTest.java](../src/test/java/org/lamz/puzzles/m06_lambda/LambdaPuzzleTest.java)
+- **Target Terukur:** Memahami cara membaca/menulis ekspresi lambda, 5 functional interface bawaan JDK, method reference, dan menggabungkan fungsi dengan `.and()` / `.andThen()`.
 
 ---
 
-## 2. Konsep Inti
+## 🟢 Level 1 — Pemula (Analogi Resep Mini yang Bisa Dikirim sebagai Parameter)
 
-### A. Functional Interface (`@FunctionalInterface`)
-Interface yang memiliki **tepat satu** abstract method (SAM — Single Abstract Method). Boleh punya banyak `default`/`static` method.
+**Masalah:** Dulu di Java, untuk mengirim 1 baris logika ke method lain (misalnya "cek apakah umur ≥ 18"), kita harus menulis *anonymous class* panjang seperti ini:
+```java
+Predicate<Integer> dewasaLama = new Predicate<Integer>() {
+    @Override
+    public boolean test(Integer age) {
+        return age >= 18;
+    }
+};
+```
+**Solusi (Lambda):** Cukup tulis **input `->` logika**:
+```java
+Predicate<Integer> dewasa = age -> age >= 18;
+System.out.println(dewasa.test(20)); // Output: true
+```
 
-### B. 5 Functional Interface Bawaan (`java.util.function`) Wajib Hafal
-| Interface | Input → Output | Method | Contoh Penggunaan Backend |
+### 5 Functional Interface Wajib Hafal (`java.util.function`)
+| Interface | Input → Output | Method | Analogi / Contoh |
 | :--- | :--- | :--- | :--- |
-| `Predicate<T>` | `T -> boolean` | `test(t)` | Filter order aktif, rule validasi |
-| `Function<T, R>` | `T -> R` | `apply(t)` | Mapper Entity → DTO |
-| `Consumer<T>` | `T -> void` | `accept(t)` | Logging, kirim notifikasi |
-| `Supplier<T>` | `() -> T` | `get()` | Lazy fallback (`orElseGet`), factory |
-| `UnaryOperator<T>` / `BinaryOperator<T>` | `T -> T` / `(T, T) -> T` | `apply(...)` | Normalisasi string, reduksi total harga |
+| **`Predicate<T>`** | `T -> boolean` | `test(t)` | Penjaga pintu (ya/tidak): `s -> !s.isBlank()` |
+| **`Function<T, R>`** | `T -> R` | `apply(t)` | Mesin pengubah: `User -> UserDto` |
+| **`Consumer<T>`** | `T -> void` | `accept(t)` | Pencetak/pengirim: `msg -> log.info(msg)` |
+| **`Supplier<T>`** | `() -> T` | `get()` | Pabrik pembuat: `() -> "default"` |
+| **`UnaryOperator<T>`** | `T -> T` | `apply(t)` | Pengubah tipe sama: `s -> s.strip()` |
 
-*(Ada juga varian 2 parameter seperti `BiFunction<T, U, R>`, `BiConsumer<T, U>`, `BiPredicate<T, U>`, dan varian primitif seperti `IntPredicate` untuk menghindari boxing).*
+### Method Reference (Singkatan Elegan dari Lambda)
+Jika lambda hanya meneruskan parameter ke 1 method yang sudah ada:
+- `s -> Integer.parseInt(s)` ↔ **`Integer::parseInt`** (static method)
+- `s -> s.toLowerCase()` ↔ **`String::toLowerCase`** (method milik objek parameter)
+- `x -> System.out.println(x)` ↔ **`System.out::println`** (method milik objek tertentu)
+- `() -> new ArrayList<>()` ↔ **`ArrayList::new`** (constructor)
 
-### C. Method Reference (4 Jenis)
-1. Static method: `Integer::parseInt` ↔ `s -> Integer.parseInt(s)`
-2. Instance method dari objek tertentu: `System.out::println` ↔ `x -> System.out.println(x)`
-3. Instance method dari tipe parameter: `String::toUpperCase` ↔ `s -> s.toUpperCase()`
-4. Constructor reference: `ArrayList::new` ↔ `() -> new ArrayList<>()`
+---
 
-### D. Komposisi Fungsi (Pipeline Tanpa Class Baru!)
+## 🟡 Level 2 — Menengah (Komposisi & Spring Boot)
+
+### Menggabungkan Aturan Tanpa Membuat `if` Panjang
 ```java
+// 1. Menggabungkan Predicate dengan AND
 Predicate<String> tidakKosong = s -> s != null && !s.isBlank();
-Predicate<String> minimalTiga = s -> s.length() >= 3;
-Predicate<String> usernameValid = tidakKosong.and(minimalTiga);
+Predicate<String> min4 = s -> s.length() >= 4;
+Predicate<String> valid = tidakKosong.and(min4);
+System.out.println(valid.test("java")); // true
 
-Function<String, String> trim = String::strip;
-Function<String, String> lower = String::toLowerCase;
-Function<String, String> normalize = trim.andThen(lower); // trim dulu, baru lower
+// 2. Menggabungkan Function berurutan dengan andThen
+Function<String, String> bersihkan = String::strip;
+Function<String, String> kecilkan = String::toLowerCase;
+Function<String, String> pipeline = bersihkan.andThen(kecilkan); // bersihkan dulu, baru kecilkan!
+System.out.println(pipeline.apply("  Halo  ")); // "halo"
 ```
-Bedakan `andThen` vs `compose`:
-- `f.andThen(g)` = `g(f(x))` (`f` dulu, lalu `g`).
-- `f.compose(g)` = `f(g(x))` (`g` dulu, lalu `f`).
-
-### E. Variable Capture & *Effectively Final*
-Lambda boleh membaca variabel lokal di luar scope-nya **asalkan variabel tersebut tidak pernah diubah** (*effectively final*). Alasannya terkait keamanan thread & lifetime Stack vs Heap (variabel lokal di Stack bisa sudah hilang saat lambda dijalankan di thread lain).
+**Spring Boot:** `HttpSecurity` DSL (`http.csrf(csrf -> ...)`), `TransactionTemplate.execute(status -> ...)`, dan `RestClient` semuanya memakai lambda!
 
 ---
 
-## 3. Jebakan Umum (Production Gotchas)
+## 🔴 Level 3 — Lanjutan & Expert (Jebakan Produksi)
 
-1. **Checked exception di dalam lambda**: `Function<T, R>` tidak punya `throws Exception`. Jangan bungkus `catch (Exception e) { return null; }`! Buat helper wrapper yang mengubah ke unchecked exception dengan *cause* asli, atau pakai method biasa yang lebih jelas.
-2. **Side-effect tersembunyi di lambda**: Memodifikasi variabel/list di luar lambda (mis. via `AtomicInteger` atau array 1 elemen `int[] sum = {0}`) membuat kode sulit dibaca dan rentan bug jika dieksekusi paralel.
-3. **Lambda terlalu panjang (> 5–8 baris)**: Ekstrak ke named method lalu panggil dengan method reference supaya stack trace dan pembacaan kode jauh lebih jernih!
+1. ***Effectively Final*:** Variabel lokal dari luar lambda tidak boleh diubah nilainya di dalam atau di luar lambda (demi keamanan memori antar Stack & Heap saat lambda dijalankan di thread lain).
+2. **`andThen` vs `compose`:** `f.andThen(g)` = `g(f(x))` (`f` dulu); `f.compose(g)` = `f(g(x))` (`g` dulu).
+3. **`this` di Lambda vs Anonymous Class:** Di dalam lambda, `this` menunjuk ke **class luar** tempat lambda ditulis (bukan objek lambda!).
+4. **Checked Exception di Lambda:** `Function<T, R>` tidak mengizinkan `throws IOException`. Jangan menelan exception (`return null`) — ekstrak ke method terpisah atau bungkus ke unchecked exception dengan *cause* asli.
+5. **Terlalu Panjang:** Lambda lebih dari 5–8 baris wajib diekstrak ke method bernama supaya stack trace & pembacaan kode tetap bersih.
 
 ---
 
-## 4. Puzzle Pemahaman
+## 🧩 Tantangan Puzzle Bertingkat
 
-### Puzzle 6.1 — `andThen` vs `compose`
+### A. Puzzle Teori
+#### 🟡 Puzzle 6.1 — `andThen` vs `compose`
 ```java
-Function<Integer, Integer> tambah2 = x -> x + 2;
-Function<Integer, Integer> kali3 = x -> x * 3;
-System.out.println(tambah2.andThen(kali3).apply(5) + " | " + tambah2.compose(kali3).apply(5));
+Function<Integer, Integer> plus2 = x -> x + 2;
+Function<Integer, Integer> times3 = x -> x * 3;
+System.out.println(plus2.andThen(times3).apply(5) + " | " + plus2.compose(times3).apply(5));
 ```
-<details>
-<summary>Lihat Kunci & Pembahasan</summary>
-
-Output: `21 | 17`
-
-- `tambah2.andThen(kali3).apply(5)` = `(5 + 2) * 3 = 21`
-- `tambah2.compose(kali3).apply(5)` = `(5 * 3) + 2 = 17`
-</details>
-
-### Puzzle 6.2 — `this` di Dalam Lambda vs Anonymous Inner Class
-Jika kamu menulis `this` di dalam sebuah lambda vs di dalam anonymous inner class, merujuk ke apakah `this` tersebut?
-<details>
-<summary>Lihat Kunci & Pembahasan</summary>
-
-- Di **Anonymous Inner Class**: `this` merujuk ke instance anonymous class itu sendiri.
-- Di **Lambda**: `this` merujuk ke instance **enclosing class** (class tempat lambda itu ditulis), karena lambda bukan objek kelas baru dengan scope terpisah.
-</details>
-
-### Puzzle 6.3 — Tantangan Coding (TDD)
-Buka [LambdaPuzzle.java](../src/main/java/org/lamz/puzzles/m06_lambda/LambdaPuzzle.java) untuk melatih komposisi `Predicate`, `Function`, `lazyLog` dengan `Supplier`, dan retry sederhana!
-```powershell
-.\gradlew.bat test --tests "org.lamz.puzzles.m06_lambda.LambdaPuzzleTest"
-```
+<details><summary>💡 Hint</summary><code>andThen</code> menjalankan fungsi kiri dulu; <code>compose</code> menjalankan fungsi kanan dulu.</details>
+<details><summary>✅ Kunci & Pembahasan</summary>Output: <code>21 | 17</code> → <code>(5 + 2) * 3 = 21</code> dan <code>(5 * 3) + 2 = 17</code>.</details>
 
 ---
 
-## 5. Checklist Sebelum Lanjut
-- [ ] Saya hafal beda `Predicate`, `Function`, `Consumer`, `Supplier`, `UnaryOperator`.
-- [ ] Saya bisa membaca & menulis 4 bentuk Method Reference.
-- [ ] Saya paham kenapa variabel lokal di dalam lambda wajib *effectively final*.
-- [ ] Semua test di `LambdaPuzzleTest` lulus 100%.
+### B. Puzzle Coding (TDD di [LambdaPuzzle.java](../src/main/java/org/lamz/puzzles/m06_lambda/LambdaPuzzle.java))
+
+Jalankan test: `.\gradlew.bat test --tests "org.lamz.puzzles.m06_lambda.LambdaPuzzleTest"`
+
+| Tingkat | Method | Hint |
+| :---: | :--- | :--- |
+| 🟢 | `allOf(List<Predicate<T>>)` | <details><summary>💡 Hint</summary>Mulai dari <code>Predicate&lt;T&gt; result = t -&gt; true;</code>, lalu loop <code>result = result.and(p);</code> (atau pakai <code>stream().reduce(...)</code>).</details> |
+| 🟢 | `composePipeline(List<Function<T, T>>)` | <details><summary>💡 Hint</summary>Mulai dari <code>Function.identity()</code>, lalu loop <code>result = result.andThen(step);</code>.</details> |
+| 🟡 | `retry(int maxAttempts, Supplier<T>)` | <details><summary>💡 Hint</summary>Loop <code>for (int i = 0; i &lt; maxAttempts; i++)</code> dengan <code>try { return action.get(); } catch (RuntimeException e) { lastError = e; }</code>. Setelah loop selesai, <code>throw lastError;</code>.</details> |
+
+---
+
+## 📏 Rubrik Penilaian Mandiri
+- **🥉 Bronze:** Bisa menulis lambda sederhana & paham beda `Predicate`, `Function`, `Consumer`, dan `Supplier`.
+- **🥈 Silver:** Semua test di `LambdaPuzzleTest` **hijau** & bisa memakai Method Reference (`Class::method`).
+- **🥇 Gold:** Memahami *effectively final*, beda `andThen` vs `compose`, serta bahaya side-effect & checked exception di lambda.
 
 Lanjut ke **[07-java-stream.md](07-java-stream.md)** →
