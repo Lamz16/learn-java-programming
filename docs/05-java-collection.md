@@ -1,88 +1,104 @@
 # 05 — Java Collection Framework
 
 ## 🧭 Peta Modul & Prasyarat
-- **Tingkat:** 🥈 Junior Backend
+- **Tingkat:** 🥈 Junior → Mid Backend
 - **Prasyarat:** Modul 02 (`equals`/`hashCode`) & Modul 04 (Generics)
 - **Estimasi Waktu:** 4–5 jam
 - **Puzzle Coding:** [CollectionPuzzle.java](../src/main/java/org/lamz/puzzles/m05_collection/CollectionPuzzle.java) · **Test:** [CollectionPuzzleTest.java](../src/test/java/org/lamz/puzzles/m05_collection/CollectionPuzzleTest.java)
-- **Target Terukur:** Bisa memilih struktur data yang tepat (`List`, `Set`, `Deque`, `Map`), menggunakan method modern Java 8–21, dan memahami kompleksitas performa (`O(1)` vs `O(n)`).
+- **Target Terukur:** Memilih struktur data optimal sesuai Big-O, memakai method modern (`merge`, `computeIfAbsent`, `removeIf`, `getFirst`), membangun LRU Cache, serta menghindari memory leak & *O(n²)* CPU spike.
 
 ---
 
-## 🟢 Level 1 — Pemula (4 Wadah Utama & Kapan Dipakai)
+## 🟢 Level 1 — Pemula (4 Wadah Utama)
 
-Bayangkan struktur data seperti alat penyimpanan di rumah:
-
-| Wadah | Analogi | Ciri Utama | Contoh Deklarasi |
+| Wadah | Implementasi Default | Ciri Utama | Contoh |
 | :--- | :--- | :--- | :--- |
-| **`List`** (`ArrayList`) | Daftar belanja bernomor | Berurutan, **boleh duplikat** | `List<String> list = new ArrayList<>();` |
-| **`Set`** (`HashSet` / `LinkedHashSet`) | Kartu tamu unik | **Tidak boleh duplikat**! | `Set<String> set = new LinkedHashSet<>();` |
-| **`Deque`** (`ArrayDeque`) | Tumpukan piring (LIFO) / antrean kasir (FIFO) | `push`/`pop` (stack) atau `addLast`/`removeFirst` (queue) | `Deque<Character> stack = new ArrayDeque<>();` |
-| **`Map`** (`HashMap` / `LinkedHashMap`) | Kamus kata → arti | Pasangan **Key → Value**, key unik | `Map<String, Integer> map = new HashMap<>();` |
+| **`List`** | `ArrayList` | Berurutan, boleh duplikat | Daftar item keranjang |
+| **`Set`** | `HashSet` / `LinkedHashSet` | Unik (`Linked*` menjaga urutan) | Deduplikasi SKU |
+| **`Deque`** | `ArrayDeque` | Stack (LIFO) & Queue (FIFO) | Parsing kurung, DFS/BFS |
+| **`Map`** | `HashMap` / `LinkedHashMap` | Key → Value unik | Lookup userId → User |
 
-### Contoh Praktis Harian
 ```java
-// 1. Membuat list/set/map immutable secara instan (Java 9+)
-List<String> immutable = List.of("a", "b", "c"); // tidak bisa ditambah/dihapus, tidak boleh null!
+// Immutable factories (Java 9+, tolak null!)
+List<String> roles = List.of("ADMIN", "STAFF");
 
-// 2. Menghapus duplikat sambil menjaga urutan masuk: LinkedHashSet!
-List<String> unik = List.copyOf(new LinkedHashSet<>(List.of("b", "a", "b", "c")));
-// Hasil: ["b", "a", "c"] (dan List.copyOf membuatnya unmodifiable!)
+// Deduplikasi sambil menjaga urutan masuk:
+List<String> unik = List.copyOf(new LinkedHashSet<>(List.of("b", "a", "b", "c"))); // [b, a, c]
 
-// 3. Menghitung frekuensi dengan map.merge() (super bersih!)
+// Menghitung frekuensi dengan merge() — jauh lebih bersih daripada if(containsKey)!
 Map<String, Integer> freq = new HashMap<>();
-for (String w : List.of("java", "spring", "java")) {
-    freq.merge(w, 1, Integer::sum); // jika belum ada -> 1; jika sudah ada -> nilai lama + 1!
+for (String word : words) {
+    freq.merge(word, 1, Integer::sum);
 }
-// Hasil: {java=2, spring=1}
 
-// 4. Java 21 Sequenced Collections
-String pertama = unik.getFirst();
-String terakhir = unik.getLast();
-```
+// Grouping manual:
+Map<String, List<Order>> byStatus = new HashMap<>();
+for (Order o : orders) {
+    byStatus.computeIfAbsent(o.status(), k -> new ArrayList<>()).add(o);
+}
 
-### Contoh `ArrayDeque` sebagai Stack (Untuk Puzzle Kurung Seimbang!)
-```java
-Deque<Character> stack = new ArrayDeque<>();
-stack.push('(');           // taruh di paling atas
-char atas = stack.pop();   // ambil & hapus yang paling atas ('(')
-boolean kosong = stack.isEmpty();
+// Java 21 Sequenced Collections:
+String first = unik.getFirst();
+String last = unik.getLast();
 ```
 
 ---
 
-## 🟡 Level 2 — Menengah (Big-O & `LinkedHashMap` untuk LRU Cache)
+## 🟡 Level 2 — Menengah (Big-O, Memory & LRU Cache)
 
-| Struktur Data | Cek Keanggotaan / `get` | Tambah | Kapan Dipilih? |
+| Struktur Data | Lookup / `contains` | Tambah | Kapan Dipilih? |
 | :--- | :---: | :---: | :--- |
-| `ArrayList` | `contains`: **O(n)** · `get(i)`: **O(1)** | O(1)* | Daftar umum, iterasi cepat |
-| `HashSet` / `HashMap` | **O(1)** rata-rata | O(1) | Lookup cepat berdasarkan key |
-| `LinkedHashSet` / `LinkedHashMap` | **O(1)** rata-rata | O(1) | Sama seperti Hash*, tapi **jaga urutan**! |
-| `TreeSet` / `TreeMap` | **O(log n)** | O(log n) | Selalu terurut (bisa `floorEntry()`) |
-| `ConcurrentHashMap` | **O(1)** rata-rata | O(1) | Cache yang diakses banyak thread sekaligus |
+| `ArrayList` | `contains`: **O(n)** · `get(i)`: **O(1)** | O(1)* | Hampir selalu kalahkan `LinkedList` karena CPU cache locality! |
+| `HashSet` / `HashMap` | **O(1)** rata-rata | O(1) | Lookup cepat; **key wajib immutable!** |
+| `LinkedHashSet` / `LinkedHashMap` | **O(1)** rata-rata | O(1) | Jaga urutan masuk atau **access-order** (LRU Cache!) |
+| `TreeSet` / `TreeMap` | **O(log n)** | O(log n) | Range lookup (`floorEntry` untuk tier diskon/pajak!) |
+| `ArrayDeque` | `push`/`pop`: **O(1)** | O(1) | Lebih cepat dari class legacy `Stack` (yang `synchronized`) |
+| `ConcurrentHashMap` | **O(1)** rata-rata | O(1) | Shared cache multithread (**tolak `null` key & value!**) |
 
-### Trik Interview Senior: LRU Cache dengan `LinkedHashMap`
-**LRU (Least Recently Used):** Jika cache penuh, hapus item yang **paling lama tidak dipakai**.
-`LinkedHashMap` sudah punya fitur ini bawaan JDK! Cukup buat subclass dengan `accessOrder = true`:
+### LRU Cache Bawaan JDK (`LinkedHashMap`)
 ```java
-Map<String, Integer> lru = new LinkedHashMap<>(16, 0.75f, true) { // true = urutkan berdasarkan akses terakhir!
+Map<String, Integer> lru = new LinkedHashMap<>(16, 0.75f, true) {
     @Override
     protected boolean removeEldestEntry(Map.Entry<String, Integer> eldest) {
-        return size() > maxCapacity; // otomatis buang entry tertua jika melebihi batas!
+        return size() > maxCapacity;
     }
 };
 ```
-*(Parameter `16` = kapasitas awal default, `0.75f` = load factor standar, `true` = `accessOrder`!)*
+*(Catatan produksi: `LinkedHashMap` **tidak thread-safe**! Jika dipakai bersama antar request Tomcat, bungkus dengan `Collections.synchronizedMap` / lock, atau gunakan library produksi seperti **Caffeine** yang mendukung TTL + max size + eviction modern `W-TinyLFU`!)*
 
 ---
 
-## 🔴 Level 3 — Lanjutan & Expert (Jebakan Produksi)
+## 🔴 Level 3 — Lanjutan & Expert (War Stories & Jebakan Produksi)
 
-1. **`ConcurrentModificationException`:** Menghapus item dari `ArrayList` di dalam `for-each`. Gunakan **`list.removeIf(item -> kondisi)`** atau `Iterator.remove()`.
-2. **Key Mutable di `HashMap`:** Kalau field yang dipakai di `hashCode()` berubah setelah `map.put(k, v)`, entry itu jadi **"hantu"** — tidak bisa di-`get()` maupun di-`remove()`! Selalu pakai key immutable (`String`, `Long`, `UUID`, `record`).
-3. **`Arrays.asList` vs `List.of`:** `Arrays.asList` fixed-size (boleh `set()`, boleh `null`); `List.of` benar-benar immutable (tolak `null`).
-4. **Hati-hati `list.contains()` di dalam loop:** Kompleksitasnya menjadi `O(n²)` — pada 100.000 baris bisa membuat endpoint API hang beberapa detik! Pindahkan data pembanding ke `HashSet` agar jadi `O(n)`.
-5. **`TreeSet` menentukan duplikat dari `compareTo() == 0`**, bukan `equals()`! Tambahkan tie-breaker unik (`thenComparing(User::id)`).
+### 💀 War Story #1 — Endpoint Rekonsiliasi Timeout 60 Detik Karena `list.contains()`!
+- **Gejala:** Job rekonsiliasi harian lancar saat transaksi 500 baris (0,2 detik). Saat Harbolnas (80.000 baris), CPU naik 100% dan job tidak selesai-selesai!
+- **Root Cause:**
+  ```java
+  // ❌ O(n * m) = 80.000 × 80.000 = 6,4 MILIAR perbandingan!
+  for (String txId : bankTxIds) {
+      if (!internalTxIds.contains(txId)) { // internalTxIds adalah ArrayList!
+          missing.add(txId);
+      }
+  }
+  // ✅ O(n + m) = 160.000 operasi (~15 ms!)
+  Set<String> internalSet = new HashSet<>(internalTxIds);
+  for (String txId : bankTxIds) {
+      if (!internalSet.contains(txId)) {
+          missing.add(txId);
+      }
+  }
+  ```
+
+### 💀 War Story #2 — OOMKilled Pelan-Pelan Karena Cache `HashMap` Tanpa Batas!
+- **Gejala:** Container service restart otomatis (`OOMKilled` exit code `137`) setiap 2 hari!
+- **Root Cause:** Senior lama menyimpan `private final Map<String, UserProfile> cache = new ConcurrentHashMap<>();` tanpa **max size** dan tanpa **TTL eviction**! Seiring jutaan user lewat, Heap membengkak sampai mati.
+- **Solusi:** Jangan pernah buat unbounded in-memory cache! Gunakan **Caffeine** (bounded + TTL) atau **Redis** untuk multi-instance deployment.
+
+### Jebakan Koleksi Klasik Lainnya
+1. **`ConcurrentModificationException`:** Menghapus elemen `ArrayList` di dalam `for-each` → pakai `list.removeIf(...)`!
+2. **Mutable Key di `HashMap`:** Mengubah field yang ikut `hashCode()` setelah `put()` membuat entry menjadi *"hantu"* (`size() == 1`, tapi `get()` mengembalikan `null`).
+3. **`subList()` menahan seluruh array raksasa:** `subList` hanyalah *view* — kalau menyimpan potongan 10 item dari list 1 juta item, 1 juta item tidak bisa di-GC! Salin dengan `new ArrayList<>(big.subList(0, 10))`.
+4. **`TreeSet` / `TreeMap` menganggap sama jika `compareTo() == 0`**, bukan `equals()`! Tambahkan tie-breaker unik (`.thenComparing(User::id)`).
 
 ---
 
@@ -90,28 +106,30 @@ Map<String, Integer> lru = new LinkedHashMap<>(16, 0.75f, true) { // true = urut
 
 ### A. Puzzle Teori
 #### 🟡 Puzzle 5.1 — Hantu di `HashMap`
-Sebuah `Key` mutable dimasukkan dengan `id = "A"`, lalu `k.id` diubah menjadi `"B"`. Apa hasil `map.get(k)` dan `map.size()`?
-<details><summary>💡 Hint</summary>Hash bucket saat <code>put</code> berbeda dengan hash bucket saat <code>get</code>.</details>
-<details><summary>✅ Kunci & Pembahasan</summary><code>map.get(k) == null</code>, tapi <code>map.size() == 1</code>! Data terperangkap di bucket lama.</details>
+`Key k = new Key("A"); map.put(k, "V"); k.id = "B";` → `map.get(k)` dan `map.size()`?
+<details><summary>✅ Kunci & Pembahasan</summary><code>null</code> dan <code>1</code>! Hash bucket lama ≠ baru; entry terperangkap selamanya.</details>
+
+#### 🔴 Puzzle 5.2 — Kenapa `subList` Bisa Bikin Memory Leak?
+Sebuah service mengambil `bigList.subList(0, 5)` dari 1 juta objek untuk disimpan di cache jangka panjang. Apa bahayanya?
+<details><summary>✅ Kunci & Pembahasan</summary><code>subList</code> tetap memegang referensi ke backing array 1 juta elemen milik <code>bigList</code> sehingga GC tidak bisa membersihkannya! Solusi: <code>List.copyOf(bigList.subList(0, 5))</code>.</details>
 
 ---
 
 ### B. Puzzle Coding (TDD di [CollectionPuzzle.java](../src/main/java/org/lamz/puzzles/m05_collection/CollectionPuzzle.java))
-
 Jalankan test: `.\gradlew.bat test --tests "org.lamz.puzzles.m05_collection.CollectionPuzzleTest"`
 
 | Tingkat | Method | Hint |
 | :---: | :--- | :--- |
-| 🟢 | `deduplicatePreserveOrder(List<T>)` | <details><summary>💡 Hint</summary><code>return List.copyOf(new LinkedHashSet&lt;&gt;(items));</code> — satu baris elegan!</details> |
-| 🟢 | `countWordFrequency(List<String>)` | <details><summary>💡 Hint</summary>Skip null/blank, ubah ke <code>word.strip().toLowerCase()</code>, lalu panggil <code>map.merge(key, 1, Integer::sum)</code>.</details> |
-| 🟡 | `isBalancedBrackets(String)` | <details><summary>💡 Hint</summary>Pakai <code>Deque&lt;Character&gt; stack = new ArrayDeque&lt;&gt;()</code>. Kurung buka → <code>push</code>; kurung tutup → pastikan stack tidak kosong & pasangan <code>pop()</code> cocok. Di akhir pastikan <code>stack.isEmpty()</code>!</details> |
-| 🔴 | `createLruCache(int maxCapacity)` | <details><summary>💡 Hint</summary>Kembalikan anonymous subclass <code>new LinkedHashMap&lt;K, V&gt;(16, 0.75f, true)</code> dan override <code>removeEldestEntry</code> mengembalikan <code>size() &gt; maxCapacity</code>.</details> |
+| 🟢 | `deduplicatePreserveOrder` | <details><summary>💡 Hint</summary><code>List.copyOf(new LinkedHashSet&lt;&gt;(items))</code>.</details> |
+| 🟢 | `countWordFrequency` | <details><summary>💡 Hint</summary>Skip null/blank, lowercase `Locale.ROOT`, lalu <code>map.merge(key, 1, Integer::sum)</code>.</details> |
+| 🟡 | `isBalancedBrackets` | <details><summary>💡 Hint</summary><code>Deque&lt;Character&gt; stack = new ArrayDeque&lt;&gt;()</code>; push kurung buka, pop & cocokkan kurung tutup; akhir harus <code>stack.isEmpty()</code>.</details> |
+| 🔴 | `createLruCache` | <details><summary>💡 Hint</summary><code>new LinkedHashMap&lt;K, V&gt;(16, 0.75f, true)</code> + override <code>removeEldestEntry</code> return <code>size() &gt; maxCapacity</code>.</details> |
 
 ---
 
 ## 📏 Rubrik Penilaian Mandiri
-- **🥉 Bronze:** Bisa memilih `ArrayList`, `HashSet`, `LinkedHashSet`, dan `HashMap` untuk kasus sehari-hari.
-- **🥈 Silver:** Semua test di `CollectionPuzzleTest` **hijau**, termasuk `ArrayDeque` stack & LRU Cache!
-- **🥇 Gold:** Bisa menjelaskan kompleksitas Big-O tiap koleksi, bahaya key mutable di `HashMap`, dan kapan memakai `ConcurrentHashMap`.
+- **🥉 Bronze:** Bisa memilih `ArrayList`, `HashSet`, `LinkedHashSet`, `HashMap`, dan `ArrayDeque`.
+- **🥈 Silver:** Semua test di `CollectionPuzzleTest` **hijau** termasuk LRU Cache.
+- **🥇 Gold:** Bisa menangkap bug `O(n²)` `ArrayList.contains()`, unbounded `ConcurrentHashMap` OOM leak, `subList` memory retention, dan kapan pindah ke Caffeine/Redis.
 
 Lanjut ke **[06-java-lambda.md](06-java-lambda.md)** →
