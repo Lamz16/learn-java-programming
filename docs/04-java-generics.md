@@ -1,84 +1,85 @@
 # 04 — Java Generics & Hukum PECS
 
 ## 🧭 Peta Modul & Prasyarat
-- **Tingkat:** 🥈 Junior Backend
-- **Prasyarat:** Modul 01–03 (terutama OOP, Interface, `Optional`, `Function`)
+- **Tingkat:** 🥈 Junior → Mid Backend
+- **Prasyarat:** Modul 01–03
 - **Estimasi Waktu:** 3–4 jam
 - **Puzzle Coding:** [GenericsPuzzle.java](../src/main/java/org/lamz/puzzles/m04_generics/GenericsPuzzle.java) · **Test:** [GenericsPuzzleTest.java](../src/test/java/org/lamz/puzzles/m04_generics/GenericsPuzzleTest.java)
-- **Target Terukur:** Bisa membaca dan menulis class/method generik (`ApiResponse<T>`), memahami mengapa `List<Integer>` bukan turunan `List<Number>`, dan menerapkan **PECS** (`? extends` / `? super`).
+- **Target Terukur:** Bisa merancang wrapper response API generik (`ApiResponse<T>`, `PageResponse<T>`), menerapkan **PECS** (`? extends` / `? super`), memahami *Type Erasure*, dan menangani deserialisasi JSON generik di Spring/Jackson.
 
 ---
 
 ## 🟢 Level 1 — Pemula (Kenapa Ada Generics?)
 
-**Masalah:** Tanpa Generics, sebuah `Box` menyimpan `Object`. Kamu bisa tidak sengaja memasukkan `String` ke kotak berisi angka, dan error baru meledak saat aplikasi dijalankan (`ClassCastException`)!
-
-**Solusi:** Beri "label tipe" `<T>` yang dicek oleh compiler:
+Tanpa Generics, sebuah `Box` menyimpan `Object`. Kamu bisa tidak sengaja menyelipkan `"halo"` ke kotak angka — tidak ada error compile, tapi aplikasi **crash `ClassCastException` di production**.
 ```java
-public class Box<T> {
-    private final T value;
-    public Box(T value) { this.value = value; }
-    public T getValue() { return value; }
+public record ApiResponse<T>(boolean success, String message, T data) {
+    public static <T> ApiResponse<T> ok(T data) {
+        return new ApiResponse<>(true, "OK", data);
+    }
 }
 
-Box<String> nama = new Box<>("Andika"); // aman! compiler menjamin isinya String
-String s = nama.getValue();             // tidak perlu casting (String) manual!
-```
-**Generic Method** (label `<T>` ditaruh sebelum return type):
-```java
-public static <T> T getFirst(List<T> list) {
-    return list.getFirst();
-}
+ApiResponse<String> res = ApiResponse.ok("BERHASIL");
+String payload = res.data(); // aman dijamin compiler, tanpa casting manual!
 ```
 Konvensi huruf: `T` (Type), `E` (Element), `K` (Key), `V` (Value), `R` (Return), `ID` (Identifier).
 
 ---
 
-## 🟡 Level 2 — Menengah (Invariant, Wildcard & Hukum PECS)
+## 🟡 Level 2 — Menengah (Invariant, PECS & Bounded Type)
 
-### 2.1 Invariant (Hal yang Paling Sering Bikin Bingung!)
-Walaupun `Integer` adalah turunan dari `Number`, **`List<Integer>` BUKAN turunan dari `List<Number>`!**
-Alasannya: jika diperbolehkan, seseorang bisa menyelipkan `Double` ke dalam `List<Integer>` lewat referensi `List<Number>`.
-
-### 2.2 Solusinya: Wildcard `? extends` dan `? super` (Hukum PECS!)
-Ingat singkatan **PECS = Producer Extends, Consumer Super**:
-
-| Peran Parameter | Sintaks | Bisa Baca? | Bisa Tambah (`add`)? | Contoh |
-| :--- | :--- | :---: | :---: | :--- |
-| **Producer** (sumber data yang kita **baca**) | `List<? extends Number>` | ✅ sebagai `Number` | ❌ (kecuali `null`) | `sumNumbers(List<? extends Number>)` |
-| **Consumer** (wadah tujuan yang kita **tulis**) | `List<? super T>` | cuma sebagai `Object` | ✅ objek bertipe `T` | `copyAll(src, List<? super T> dest)` |
-| **Unbounded** (tidak peduli tipe) | `List<?>` | cuma sebagai `Object` | ❌ | `int size(List<?> list)` |
-
+### 2.1 Invariant: Kenapa `List<Integer>` Bukan `List<Number>`?
+Jika diizinkan, seseorang bisa menulis:
 ```java
-// Menerima List<Integer>, List<Double>, List<BigDecimal>, semuanya!
-public static double sumNumbers(List<? extends Number> numbers) {
-    double total = 0;
-    for (Number n : numbers) {
-        total += n.doubleValue();
-    }
-    return total;
-}
+List<Integer> ints = new ArrayList<>();
+List<Number> nums = ints; // andai ini diizinkan...
+nums.add(3.14);           // Double masuk ke List<Integer> -> KORUPSI TIPE!
 ```
+Karena itu Java menjadikan Generics **invariant**. (Berbeda dengan array `Integer[]` yang *covariant* dan bisa meledak `ArrayStoreException` di runtime!)
 
-### 2.3 Bounded Type Parameter (`<T extends ...>`)
-Membatasi `T` agar punya kemampuan tertentu — contohnya `Comparable` supaya kita bisa membandingkan `a.compareTo(b) > 0`:
+### 2.2 Hukum PECS (*Producer Extends, Consumer Super*)
+| Peran | Sintaks | Baca | Tulis (`add`) | Contoh Backend |
+| :--- | :--- | :---: | :---: | :--- |
+| **Producer** (kita baca datanya) | `List<? extends Number>` | ✅ `Number` | ❌ (kecuali `null`) | `sumNumbers(List<? extends Number>)` |
+| **Consumer** (kita isi datanya) | `List<? super T>` | cuma `Object` | ✅ tipe `T` | `copyAll(src, List<? super T> dest)` |
+| **Unbounded** | `List<?>` | cuma `Object` | ❌ | `isEmpty(List<?> list)` |
+
+### 2.3 Bounded Type & Multiple Bounds
 ```java
 public static <T extends Comparable<? super T>> Optional<T> findMax(List<T> items) { ... }
+
+// Multiple bounds: class WAJIB ditulis sebelum interface!
+public <T extends BaseEntity & Serializable> void audit(T entity) { ... }
 ```
 
-### 2.4 Relevansi ke Spring Boot
-- `JpaRepository<User, Long>` → `T = User`, `ID = Long`.
-- `ResponseEntity<ApiResponse<UserDto>>` → nested generic untuk kontrak REST API.
+### 2.4 Kemunculan di Spring Boot Harian
+- `JpaRepository<OrderEntity, UUID>`
+- `ResponseEntity<ApiResponse<PageResponse<OrderDto>>>`
 - `Optional<T>.map(Function<? super T, ? extends R>)` → persis memakai PECS!
 
 ---
 
-## 🔴 Level 3 — Lanjutan & Expert (*Type Erasure*)
+## 🔴 Level 3 — Lanjutan & Expert (*Type Erasure* & Realita Spring/Jackson)
 
-Saat kode dikompilasi ke bytecode `.class`, **Java menghapus informasi generic** (`List<String>` dan `List<Integer>` sama-sama berubah menjadi `List`!). Efeknya:
-1. Tidak bisa menulis `new T()` atau `if (obj instanceof List<String>)`.
-2. Tidak bisa membuat dua overload `void foo(List<String> a)` dan `void foo(List<Integer> a)` (signature bytecode identik!).
-3. **Solusi di Spring & Jackson:** Itulah alasan Spring `RestClient` memakai **`new ParameterizedTypeReference<List<UserDto>>() {}`** (membuat subclass anonim agar metadata tipe generic tetap tersimpan di bytecode!).
+Saat kompilasi ke `.class`, **Java menghapus parameter tipe generic** (`List<OrderDto>` → `List`). Dampak langsungnya di pekerjaan harian:
+
+### 1. Deserialisasi JSON List di Spring `RestClient` / Jackson
+```java
+// ❌ JEBAKAN: Jackson tidak tahu isi List-nya! Ia akan mengembalikan List<LinkedHashMap>!
+List<UserDto> users = restClient.get().uri("/users").retrieve().body(List.class);
+UserDto first = users.getFirst(); // ClassCastException: LinkedHashMap cannot be cast to UserDto!
+
+// ✅ BENAR: pakai ParameterizedTypeReference (anonymous subclass menyimpan metadata generic di bytecode!)
+List<UserDto> users = restClient.get()
+    .uri("/users")
+    .retrieve()
+    .body(new ParameterizedTypeReference<List<UserDto>>() {});
+```
+### 2. Raw Type & `@SuppressWarnings("unchecked")`
+- **Raw type** (`List list = new ArrayList()`) mematikan seluruh proteksi generic → tolak di code review!
+- Setiap `@SuppressWarnings("unchecked")` wajib di-scope **sesempit mungkin** (di 1 variabel/method) disertai komentar alasan kenapa aman!
+### 3. Overload Collision
+`void handle(List<String> a)` dan `void handle(List<Integer> a)` **gagal compile** karena setelah erasure keduanya punya signature identik: `handle(List)`.
 
 ---
 
@@ -87,37 +88,34 @@ Saat kode dikompilasi ke bytecode `.class`, **Java menghapus informasi generic**
 ### A. Puzzle Teori
 #### 🟢 Puzzle 4.1 — Mana yang Gagal Compile?
 ```java
-List<Integer> ints = List.of(1, 2, 3);
-List<? extends Number> nums = ints;
+List<? extends Number> nums = List.of(1, 2, 3);
 Number n = nums.get(0); // (A)
 nums.add(4);            // (B)
 nums.add(null);         // (C)
 ```
-<details><summary>💡 Hint</summary><code>nums</code> bertipe <em>Producer</em> (<code>? extends</code>). Bolehkah kita menambahkan elemen baru?</details>
-<details><summary>✅ Kunci & Pembahasan</summary>Baris <strong>(B)</strong> gagal compile! Karena compiler tidak tahu apakah list aslinya <code>List&lt;Integer&gt;</code> atau <code>List&lt;Double&gt;</code>.</details>
+<details><summary>✅ Kunci & Pembahasan</summary>Baris <strong>(B)</strong> gagal compile! <code>? extends</code> adalah Producer — aman dibaca, dilarang ditambah elemen baru.</details>
 
-#### 🔴 Puzzle 4.2 — Type Erasure
-`new ArrayList<String>().getClass() == new ArrayList<Integer>().getClass()` → `true` atau `false`?
-<details><summary>✅ Kunci & Pembahasan</summary><code>true</code>! Karena <em>Type Erasure</em>, saat runtime keduanya sama-sama <code>java.util.ArrayList</code>.</details>
+#### 🔴 Puzzle 4.2 — Insiden `LinkedHashMap cannot be cast to UserDto`
+Dari mana biasanya error produksi ini muncul saat memanggil REST API service lain?
+<details><summary>✅ Kunci & Pembahasan</summary>Karena <strong>Type Erasure</strong> saat deserialisasi memakai <code>List.class</code> atau <code>ApiResponse.class</code> mentah. Gunakan <code>ParameterizedTypeReference&lt;List&lt;UserDto&gt;&gt;</code> (Spring) atau <code>TypeReference</code> (Jackson)!</details>
 
 ---
 
 ### B. Puzzle Coding (TDD di [GenericsPuzzle.java](../src/main/java/org/lamz/puzzles/m04_generics/GenericsPuzzle.java))
-
 Jalankan test: `.\gradlew.bat test --tests "org.lamz.puzzles.m04_generics.GenericsPuzzleTest"`
 
 | Tingkat | Method | Hint |
 | :---: | :--- | :--- |
-| 🟢 | `sumNumbers(List<? extends Number>)` | <details><summary>💡 Hint</summary>Loop <code>for (Number n : numbers)</code> lalu jumlahkan <code>n.doubleValue()</code>.</details> |
-| 🟢 | `copyAll(List<? extends T>, List<? super T>)` | <details><summary>💡 Hint</summary>Satu loop: <code>destination.addAll(source);</code> atau <code>for (T item : source) destination.add(item);</code>.</details> |
-| 🟡 | `ApiResult.map(Function)` | <details><summary>💡 Hint</summary>Jika <code>success</code> return <code>ApiResult.ok(mapper.apply(data))</code>; jika tidak return <code>ApiResult.fail(errorMessage)</code>.</details> |
-| 🟡 | `findMax(List<T>)` | <details><summary>💡 Hint</summary>Jika <code>items.isEmpty()</code> return <code>Optional.empty()</code>. Simpan <code>T max = items.getFirst();</code> lalu bandingkan <code>item.compareTo(max) &gt; 0</code>.</details> |
+| 🟢 | `sumNumbers(List<? extends Number>)` | <details><summary>💡 Hint</summary>Loop <code>Number n : numbers</code>, jumlahkan <code>n.doubleValue()</code>.</details> |
+| 🟢 | `copyAll(List<? extends T>, List<? super T>)` | <details><summary>💡 Hint</summary><code>destination.addAll(source);</code>.</details> |
+| 🟡 | `ApiResult.map(Function)` | <details><summary>💡 Hint</summary>Jika <code>success</code> return <code>ApiResult.ok(mapper.apply(data))</code>; selain itu <code>ApiResult.fail(errorMessage)</code>.</details> |
+| 🟡 | `findMax(List<T>)` | <details><summary>💡 Hint</summary>Jika kosong return <code>Optional.empty()</code>; simpan elemen pertama sebagai <code>max</code> lalu bandingkan <code>item.compareTo(max) &gt; 0</code>.</details> |
 
 ---
 
 ## 📏 Rubrik Penilaian Mandiri
-- **🥉 Bronze:** Bisa membaca dan menggunakan `ApiResult<T>`, `List<T>`, dan `Map<K, V>` tanpa raw type.
-- **🥈 Silver:** Semua test di `GenericsPuzzleTest` **hijau** & hafal prinsip **PECS**.
-- **🥇 Gold:** Bisa menjelaskan *Type Erasure* dan kenapa Jackson/Spring butuh `ParameterizedTypeReference`.
+- **🥉 Bronze:** Bisa memakai `ApiResult<T>`, `List<T>`, `Map<K, V>` tanpa raw type.
+- **🥈 Silver:** Semua test di `GenericsPuzzleTest` **hijau** & hafal aturan **PECS**.
+- **🥇 Gold:** Bisa mendiagnosis bug Jackson `LinkedHashMap cannot be cast to ...` dan paham penuh *Type Erasure*.
 
 Lanjut ke **[05-java-collection.md](05-java-collection.md)** →
